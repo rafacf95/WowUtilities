@@ -75,6 +75,17 @@ UI\PageBuilder.lua
 UI\ConfigPages.lua
 UI\ConfigWindow.lua
 
+Gear\GearSlots.lua
+Gear\GearItems.lua
+Gear\GearPlan.lua
+Gear\GearOwnership.lua
+Gear\Sources\SourceJournal.lua
+Gear\Sources\SourceQuestie.lua
+Gear\Sources\SourceLearned.lua
+Gear\ItemSources.lua
+Gear\GearSlotButton.lua
+Gear\GearWindow.lua
+
 Debug.lua
 DebugWardrobe.lua
 DebugTrinkets.lua
@@ -88,3 +99,4 @@ DebugInspect.lua
 DebugPower.lua
 DebugBank.lua
 DebugSwing.lua
+DebugGear.lua

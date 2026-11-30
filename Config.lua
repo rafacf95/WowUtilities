@@ -105,6 +105,15 @@ local DEFAULTS = {
         comboColor      = { r = 1.0, g = 0.96, b = 0.41 },
         comboEmptyColor = { r = 0.15, g = 0.15, b = 0.15 },
     },
+    gear = {
+        enabled         = true, -- planejador de equipamento (/wu gear)
+        characterButton = true, -- botão na janela de personagem
+        sourceJournal   = true, -- origem pelo addon ForeverDungeonJournal (se instalado)
+        sourceQuestie   = true, -- origem pelo Questie (se instalado)
+        sourceLearned   = true, -- origem aprendida jogando (saques e quests)
+    },
+    -- Planos (gearPlans), banco lembrado (gearBank) e origens aprendidas (gearLearned) ficam fora
+    -- de DEFAULTS: "Defaults" não os apaga
     positions = {}, -- [nomeDoLayout] = { point, relPoint, x, y }
     trinketPositions = {}, -- idem, para o seletor de trinkets
     resourcePositions = {}, -- idem, para a barra de recurso

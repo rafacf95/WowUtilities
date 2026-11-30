@@ -478,6 +478,7 @@ function EditBox:SetAutoFocus() end
 function EditBox:SetFontObject() end
 function EditBox:SetFocus() S(self).focus = true end
 function EditBox:ClearFocus() S(self).focus = false end
+function EditBox:HasFocus() return S(self).focus == true end
 function EditBox:HighlightText() S(self).highlighted = true end
 function EditBox:SetMaxLetters() end
 function EditBox:SetTextInsets() end
@@ -495,6 +496,16 @@ function Cooldown:SetDrawEdge() end
 function Cooldown:SetHideCountdownNumbers() end
 
 -- ----- GameTooltip -----
+-- Boneco 3D (só o que o diagnóstico do planejador de equipamento consulta)
+local DressUpModel = Class("DressUpModel", "Frame")
+for _, method in ipairs({ "SetUnit", "Dress", "SetAutoDress", "SetRotation", "SetPosition" }) do
+    DressUpModel[method] = function() end
+end
+-- Guarda o que foi vestido (planejador de equipamento)
+function DressUpModel:Undress() S(self).worn = {} end
+function DressUpModel:TryOn(item) S(self).worn = S(self).worn or {}; table.insert(S(self).worn, item) end
+function DressUpModel:Worn() return S(self).worn or {} end
+
 local Tooltip = Class("GameTooltip", "Frame")
 function Tooltip:SetOwner(owner) S(self).owner = owner; S(self).lines = {} end
 function Tooltip:ClearLines() S(self).lines = {} end
@@ -699,6 +710,9 @@ H.items = {
     [1007] = { name = "Band", equipLoc = "INVTYPE_FINGER", ilvl = 150, quality = 2, classID = 4, subClassID = 0 },
     [1008] = { name = "Cloth Robe", equipLoc = "INVTYPE_ROBE", ilvl = 100, quality = 2, classID = 4, subClassID = 1 },
     [1009] = { name = "Leather Vest", equipLoc = "INVTYPE_CHEST", ilvl = 100, quality = 2, classID = 4, subClassID = 2 },
+    [1010] = { name = "Great Hammer", equipLoc = "INVTYPE_2HWEAPON", ilvl = 220, quality = 4, classID = 2, subClassID = 5 },
+    [1011] = { name = "Tower Shield", equipLoc = "INVTYPE_SHIELD", ilvl = 205, quality = 3, classID = 4, subClassID = 6 },
+    [1012] = { name = "Short Sword", equipLoc = "INVTYPE_WEAPON", ilvl = 200, quality = 3, classID = 2, subClassID = 7 },
 }
 H.enchantNames = { [1888] = "+4 All Stats" }
 
@@ -767,7 +781,15 @@ function GetInventoryItemCooldown() return 0, 0, 1 end
 function GetInventoryItemID(unit, slot) local e = Inv(unit)[slot] return e and e.id end
 function PickupInventoryItem() end
 function CursorHasItem() return false end
-function ClearCursor() end
+H.cursor = nil -- { id, link }: item "no cursor" (arrastado)
+function GetCursorInfo() if H.cursor then return "item", H.cursor.id, H.cursor.link end end
+function ChatEdit_InsertLink() return false end
+CharacterFrame = CreateFrame("Frame", "CharacterFrame", UIParent)
+-- Aba de personagem: o boneco 3D fica num nível acima do painel (como no jogo)
+PaperDollFrame = CreateFrame("Frame", "PaperDollFrame", CharacterFrame)
+CharacterModelScene = CreateFrame("Frame", "CharacterModelScene", PaperDollFrame)
+CharacterModelScene:SetFrameLevel(50)
+function ClearCursor() H.cursor = nil end
 
 function H.inventoryTooltip(slot, unit)
     local e = Inv(unit)[slot]
@@ -2107,6 +2129,365 @@ test("ui: /wu com comando desconhecido mostra a ajuda", function()
     check(H.printedWith("/wu taxi", mark), "lista o taxi")
 end)
 
+-- ----- Planejador de equipamento -----
+local GearPlan, GearWindow, GearSlots = ns.GearPlan, ns.GearWindow, ns.GearSlots
+
+local function ResetGear()
+    ns.db.gearPlans, ns.db.gearBank = nil, nil
+    H.cursor = nil
+    GearWindow:Hide()
+end
+
+test("gear: espacos e regra de encaixe", function()
+    eq(#GearSlots:All(), 17, "17 espacos (sem camisa e tabardo)")
+    eq(#GearSlots:Column("left"), 6, "coluna esquerda")
+    eq(#GearSlots:Column("right"), 8, "coluna direita")
+    eq(#GearSlots:Column("bottom"), 3, "armas embaixo")
+    check(GearSlots:Fits("INVTYPE_ROBE", 5), "manto no peito")
+    check(GearSlots:Fits("INVTYPE_WEAPON", 17), "arma de uma mao na secundaria")
+    check(not GearSlots:Fits("INVTYPE_2HWEAPON", 17), "duas maos so na principal")
+    eq(#GearSlots:Candidates("INVTYPE_NON_EQUIP_IGNORE"), 0, "pocao nao entra")
+end)
+
+test("gear: ID e link digitados", function()
+    eq((ns.GearItems:Parse("16727")), 16727, "ID")
+    eq((ns.GearItems:Parse("  42 ")), 42, "ID com espacos")
+    local id, link = ns.GearItems:Parse("|cnIQ3:|Hitem:1005::::::::60:::::|h[Trinket B]|h|r")
+    eq(id, 1005, "ID do link do Forever (cor |cnIQ3:)")
+    has(link, "|Hitem:1005:", "link guardado")
+    eq(ns.GearItems:Parse("abc"), nil, "texto invalido")
+    eq(ns.GearItems:Parse("0"), nil, "zero invalido")
+end)
+
+test("gear: planos por personagem (criar, renomear, selecionar, excluir)", function()
+    ResetGear()
+    local plans = GearPlan:Plans()
+    eq(#plans, 1, "comeca com um plano")
+    eq(plans[1].name, L["BiS"], "plano padrao")
+    eq(GearPlan:Create("  Phase 1  "), 2, "novo plano")
+    eq(GearPlan:Active().name, "Phase 1", "nome sem espacos e selecionado")
+    eq(GearPlan:Create("   "), nil, "nome vazio recusado")
+    check(GearPlan:Rename(2, "Raid"), "renomeado")
+    check(GearPlan:Select(1), "volta ao primeiro")
+    check(GearPlan:Delete(2), "excluido")
+    eq(#GearPlan:Plans(), 1, "sobrou um")
+    check(not GearPlan:Delete(1), "o ultimo nao e excluido")
+    check(ns.db.gearPlans[GearPlan.CharacterKey()], "guardado pelo personagem")
+    -- Outro personagem tem planos proprios
+    GearPlan:Place({ id = 1001, equipLoc = "INVTYPE_HEAD" })
+    local name = H.units.player.name
+    H.units.player.name = "Alt"
+    eq(#GearPlan:Plans(), 1, "outro personagem")
+    eq(GearPlan:Get(1), nil, "sem itens do outro")
+    H.units.player.name = name
+    eq(GearPlan:Get(1).id, 1001, "itens do primeiro mantidos")
+    -- Defaults da pagina nao apagam planos
+    ns.Config:ResetSection("gear")
+    eq(GearPlan:Get(1).id, 1001, "planos fora das opcoes")
+end)
+
+test("gear: duas maos, escudo e aneis no espaco certo", function()
+    ResetGear()
+    eq(GearPlan:Place({ id = 1012, equipLoc = "INVTYPE_WEAPON" }), 16, "uma mao vai para a principal")
+    eq(GearPlan:Place({ id = 1011, equipLoc = "INVTYPE_SHIELD" }), 17, "escudo na secundaria")
+    eq(GearPlan:Place({ id = 1010, equipLoc = "INVTYPE_2HWEAPON" }), 16, "duas maos")
+    eq(GearPlan:Get(17), nil, "duas maos limpa a secundaria")
+    eq(GearPlan:Place({ id = 1011, equipLoc = "INVTYPE_SHIELD" }), 17, "escudo de novo")
+    eq(GearPlan:Get(16), nil, "secundaria tira a de duas maos")
+    eq(GearPlan:Place({ id = 1007, equipLoc = "INVTYPE_FINGER" }), 11, "primeiro anel")
+    eq(GearPlan:Place({ id = 1007, equipLoc = "INVTYPE_FINGER" }), 12, "segundo anel no espaco livre")
+    local slot, reason = GearPlan:Place({ id = 1001, equipLoc = "INVTYPE_HEAD" }, 5)
+    eq(slot, nil, "capacete no peito recusado")
+    eq(reason, "wrongSlot", "motivo")
+    slot, reason = GearPlan:Place({ id = 1002, equipLoc = "INVTYPE_NON_EQUIP_IGNORE" })
+    eq(reason, "notEquipment", "pocao recusada")
+end)
+
+test("gear: janela abre, adiciona por ID, link, arrastar e Shift+clique", function()
+    ResetGear()
+    SlashCmdList.WOWUTILITIES("gear")
+    check(GearWindow:IsShown(), "/wu gear abre")
+    local parts = GearWindow:Parts()
+    -- Por ID na caixa (Enter)
+    parts.input:SetText("1001")
+    H.script(parts.input, "OnEnterPressed")
+    eq(GearPlan:Get(1).id, 1001, "capacete pelo ID")
+    has(parts.status:GetText(), string.format(L["%s added to %s."], "Helm of Testing", L["Head"]), "mensagem")
+    eq(parts.input:GetText(), "", "caixa limpa")
+    -- ID que nao existe e item que nao se equipa
+    eq(GearWindow:AddItem("999999"), nil, "inexistente")
+    has(parts.status:GetText(), L["Item not found."], "aviso de inexistente")
+    eq(GearWindow:AddItem("1002"), nil, "pocao")
+    has(parts.status:GetText(), L["This item cannot be equipped."], "aviso de nao equipavel")
+    -- Espaco selecionado + ID que nao cabe nele
+    H.script(parts.buttons[5], "OnClick", "LeftButton")
+    eq(GearWindow:Parts().selected, 5, "peito selecionado")
+    eq(GearWindow:AddItem("1001", GearWindow:Parts().selected), nil, "capacete nao cabe no peito")
+    has(parts.status:GetText(), string.format(L["This item does not fit the %s slot."], L["Chest"]), "aviso do espaco")
+    -- Shift+clique num link com o espaco selecionado
+    ChatEdit_InsertLink(H.link(1003))
+    eq(GearPlan:Get(5).id, 1003, "peito pelo Shift+clique")
+    eq(GearWindow:Parts().selected, nil, "selecao limpa")
+    -- Shift+clique com a caixa em foco: o link vai para a caixa
+    parts.input:SetFocus()
+    ChatEdit_InsertLink(H.link(1005))
+    eq(parts.input:GetText(), H.link(1005), "link na caixa")
+    parts.input:ClearFocus()
+    -- Arrastar das bolsas
+    H.cursor = { id = 1004, link = H.link(1004) }
+    H.script(parts.buttons[14], "OnReceiveDrag")
+    eq(GearPlan:Get(14).id, 1004, "berloque arrastado")
+    eq(H.cursor, nil, "cursor limpo")
+    -- Clique com item no cursor tambem poe o item
+    H.cursor = { id = 1007, link = H.link(1007) }
+    H.script(parts.buttons[11], "OnClick", "LeftButton")
+    eq(GearPlan:Get(11).id, 1007, "anel pelo clique com cursor")
+    -- Desenho: icone, nivel e boneco vestido
+    GearWindow:Refresh()
+    eq(parts.buttons[1].ilvl:GetText(), "200", "nivel do capacete")
+    eq(parts.buttons[1].info.id, 1001, "item no botao")
+    has(table.concat(parts.model:Worn(), " "), "item:1004", "boneco veste o plano")
+    eq(parts.buttons[2].info, nil, "espaco vazio")
+    GearWindow:Hide()
+end)
+
+test("gear: ja tenho (equipado, bolsas e banco lembrado)", function()
+    ResetGear()
+    local own = ns.GearOwnership
+    eq(own:Where(1001), "equipped", "capacete equipado")
+    eq(own:Where(1002), "bags", "pocao nas bolsas")
+    eq(own:Where(1009), nil, "nao tem")
+    check(not own:BankKnown(), "banco ainda nao visto")
+    H.bags[6] = { [1] = { id = 1009 } }
+    H.fire("BANKFRAME_OPENED")
+    H.advance(0.3)
+    eq(own:Where(1009), "bank", "no banco")
+    H.bags[6] = nil
+    H.fire("BANKFRAME_CLOSED")
+    H.fire("BAG_UPDATE_DELAYED")
+    H.advance(0.3)
+    eq(own:Where(1009), "bank", "lembrado depois de fechar")
+    -- Resumo conta o que ja tem (duas maos conta pelos dois espacos)
+    GearPlan:Place({ id = 1001, equipLoc = "INVTYPE_HEAD" })
+    GearPlan:Place({ id = 1010, equipLoc = "INVTYPE_2HWEAPON" })
+    GearWindow:Show()
+    GearWindow:Refresh()
+    has(GearWindow:Parts().summary:GetText(),
+        string.format(L["Average item level: %s  |  Owned: %d of %d planned"], "213.3", 1, 2), "resumo com media e posse")
+    check(GearWindow:Parts().buttons[1].check:IsShown(), "marca de ja tenho")
+    check(not GearWindow:Parts().buttons[16].check:IsShown(), "sem marca")
+    GearWindow:Hide()
+end)
+
+test("gear: novo plano, renomear e excluir pela janela (popups)", function()
+    ResetGear()
+    GearWindow:Show()
+    GearWindow:NewPlan()
+    H.popup.editBox:SetText("Phase 2")
+    StaticPopupDialogs[H.popup.which].OnAccept(H.popup, H.popup.data)
+    eq(GearPlan:Active().name, "Phase 2", "criado pelo popup")
+    GearWindow:RenamePlan()
+    eq(H.popup.editBox:GetText(), "Phase 2", "nome atual no popup")
+    H.popup.editBox:SetText("Raid")
+    StaticPopupDialogs[H.popup.which].OnAccept(H.popup, H.popup.data)
+    eq(GearPlan:Active().name, "Raid", "renomeado")
+    GearWindow:DeletePlan()
+    StaticPopupDialogs[H.popup.which].OnAccept(H.popup, H.popup.data)
+    eq(#GearPlan:Plans(), 1, "excluido")
+    GearWindow:DeletePlan()
+    has(GearWindow:Parts().status:GetText(), L["You need at least one plan."], "nao exclui o ultimo")
+    GearWindow:Hide()
+end)
+
+test("gear: opcoes ligam e desligam a janela e o botao do personagem", function()
+    ResetGear()
+    local charButton = GearWindow:Parts().characterButton
+    check(charButton, "botao na janela de personagem")
+    check(charButton:IsShown(), "botao visivel")
+    eq(charButton:GetParent(), PaperDollFrame, "so na aba de personagem")
+    check(charButton:GetFrameLevel() > CharacterModelScene:GetFrameLevel(), "acima do boneco 3D")
+    ns.Config:Set("gear.characterButton", false)
+    check(not charButton:IsShown(), "botao escondido pela opcao")
+    ns.Config:Set("gear.characterButton", true)
+    H.script(charButton, "OnClick")
+    check(GearWindow:IsShown(), "botao abre a janela")
+    ns.Config:Set("gear.enabled", false)
+    check(not GearWindow:IsShown(), "desligar fecha a janela")
+    check(not charButton:IsShown(), "desligar esconde o botao")
+    local mark = #H.printed
+    GearWindow:Show()
+    check(not GearWindow:IsShown(), "desligado nao abre")
+    check(H.printedWith(L["The gear planner is turned off. Turn it on in /wu > Gear planner."], mark), "aviso")
+    ns.Config:Set("gear.enabled", true)
+    ns.ConfigWindow:Toggle()
+    ns.ConfigWindow:Select("gear")
+    eq(ns.ConfigWindow:Current(), "gear", "pagina na /wu")
+    check(ns.ConfigWindow:Control("gear.enabled"), "opcao de ligar")
+    ns.ConfigWindow:Select("tooltip")
+    ns.ConfigWindow:Toggle()
+end)
+
+-- ----- Planejador: de onde vem cada item -----
+local Sources = ns.GearItemSources
+
+--- Addons de dados falsos: ForeverDungeonJournal e Questie.
+local function FakeDataAddons()
+    set("ForeverDungeonJournal_NS", { DB = {
+        Scholomance = {
+            bosses = {
+                { name = "Darkmaster Gandling", npcID = 1853, loot = { { 1001, "Helm of Testing", "Head, Plate", 4 } } },
+                { name = "Trash Drops", trash = true,
+                  loot = { { 1003, "Chestguard", "Chest, Plate", 3, "Risen Warrior / Risen Protector" } } },
+            },
+            quests = {
+                { id = 4974, name = "For The Horde!", faction = "Horde", turnin = "Thrall, Orgrimmar",
+                  rewardItems = { { 1004, "Trinket A", 3 } } },
+                { id = 5102, name = "General Drakkisath's Demise", faction = "Alliance",
+                  rewardItems = { { 1004, "Trinket A", 3 } } },
+                { id = 84198, name = "Saving the Best for Last", faction = "Both", classOnly = "PALADIN",
+                  rewardItems = { { 1005, "Trinket B", 4 } } },
+            },
+        },
+        ["Upper Blackrock Spire"] = {
+            bosses = { { name = "Guard A", npcID = 1, loot = { { 1001 } } }, { name = "Guard B", npcID = 2, loot = { { 1001 } } } },
+        },
+    } })
+    local npcs = {
+        [1853] = { name = "Darkmaster Gandling", zoneID = 2057 },
+        [10486] = { name = "Risen Warrior", zoneID = 2057 },
+        [10408] = { name = "Rockwing Gargoyle", zoneID = 2017 },
+        [500] = { name = "Quartermaster Zigris", zoneID = 2017 },
+        [9000] = { name = "Thrall" },
+    }
+    local items = {
+        [1001] = { npcDrops = { 1853 } },
+        [1003] = { npcDrops = { 10486, 10408 } },
+        [1004] = { questRewards = { 4974 } },
+        [1006] = { npcDrops = { 1, 2, 3, 4, 5, 6, 7 } },
+        [1007] = { vendors = { 500 } },
+        [1012] = { questRewards = { 7000 } },
+    }
+    local quests = {
+        [4974] = { name = "For The Horde!", finishedBy = { { 9000 } } },
+        [7000] = { name = "Alliance Only", requiredRaces = 77 }, -- 77 = raças da Aliança
+    }
+    local db = {
+        QueryItemSingle = function(id, key) return items[id] and items[id][key] end,
+        QueryNPCSingle = function(id, key) return npcs[id] and npcs[id][key] end,
+        QueryQuestSingle = function(id, key) return quests[id] and quests[id][key] end,
+        QueryObjectSingle = function() end,
+    }
+    set("QuestieLoader", { ImportModule = function(_, name) if name == "QuestieDB" then return db end end })
+    set("C_Map", { GetAreaInfo = function(id) return ({ [2057] = "Scholomance", [2017] = "Stratholme" })[id] end })
+    set("UnitRace", function() return "Orc", "Orc", 2 end) -- Orc: bit 2 (Horda)
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+end
+
+local function Joined(id) return table.concat(Sources:Lines(id), " | ") end
+
+test("gear: origem pelo ForeverDungeonJournal e pelo Questie, sem repetir", function()
+    FakeDataAddons()
+    eq(Joined(1001), string.format(L["%s — %s"], "Scholomance", "Darkmaster Gandling") .. " | "
+        .. string.format(L["%s — %s"], "Upper Blackrock Spire", "Guard A, Guard B"), "bosses juntos por dungeon, Questie nao repete")
+    eq(Joined(1003), string.format(L["%s — trash (%s)"], "Scholomance", "Risen Warrior / Risen Protector") .. " | "
+        .. string.format(L["Drop: %s"], "Rockwing Gargoyle") .. " (Stratholme)", "trash e drop de outra zona")
+    eq(Joined(1004), string.format(L["Quest: %s"], "For The Horde!") .. " (Thrall, Orgrimmar)", "so a quest da Horda, sem repetir")
+    eq(Joined(1005), "", "quest de outra classe oculta")
+    eq(Joined(1006), string.format(L["World drop (%d creatures)"], 7), "drop do mundo resumido")
+    eq(Joined(1007), string.format(L["Vendor: %s"], "Quartermaster Zigris") .. " (Stratholme)", "vendedor com zona")
+    eq(Joined(1012), "", "quest so da Alianca pelo Questie oculta")
+    -- Quest concluida ganha a marca
+    set("C_QuestLog", { IsQuestFlaggedCompleted = function(id) return id == 4974 end })
+    has(Joined(1004), "ReadyCheck-Ready", "marca de concluida")
+    -- Desligar o diario: o Questie assume
+    ns.Config:Set("gear.sourceJournal", false)
+    eq(Joined(1001), string.format(L["Drop: %s"], "Darkmaster Gandling") .. " (Scholomance)", "so o Questie")
+    ns.Config:Set("gear.sourceJournal", true)
+    -- Sem os addons: nada e sem erro
+    set("ForeverDungeonJournal_NS", nil)
+    set("QuestieLoader", nil)
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+    eq(Joined(1001), "", "sem fontes externas")
+    check(not Sources:JournalDetected() and not Sources:QuestieDetected(), "nao detectados")
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+end)
+
+test("gear: origem aprendida jogando (saque e registro de quests)", function()
+    ns.db.gearLearned = nil
+    Sources:Reset()
+    -- Saque de uma criatura alvo numa instancia
+    H.units.target = { name = "Ragged Ghoul", guid = "Creature-0-1-2-3-555-0001", classification = "normal" }
+    set("GetInstanceInfo", function() return "Stratholme", "party" end)
+    set("GetNumLootItems", function() return 2 end)
+    set("GetLootSlotLink", function(slot) return slot == 1 and H.link(1009) or H.link(1002) end)
+    set("GetLootSourceInfo", function() return "Creature-0-1-2-3-555-0001", 1 end)
+    H.fire("LOOT_OPENED")
+    eq(Joined(1009), string.format(L["Looted from %s"], "Ragged Ghoul") .. " (Stratholme)", "saque aprendido")
+    eq(ns.db.gearLearned[1002], nil, "pocao nao e guardada")
+    -- Saque de outro corpo (GUID diferente do alvo): nao atribui
+    set("GetLootSourceInfo", function() return "Creature-0-1-2-3-999-0002", 1 end)
+    set("GetLootSlotLink", function() return H.link(1008) end)
+    H.fire("LOOT_OPENED")
+    eq(ns.db.gearLearned[1008], nil, "sem atribuir ao alvo errado")
+    H.units.target = nil
+    -- Registro de quests
+    set("C_QuestLog", {
+        GetNumQuestLogEntries = function() return 1 end,
+        GetInfo = function() return { questID = 55, title = "Red Silk Bandanas" } end,
+    })
+    set("GetNumQuestLogRewards", function() return 1 end)
+    set("GetNumQuestLogChoices", function() return 0 end)
+    set("GetQuestLogRewardInfo", function(i, qid) if qid == 55 then return nil, nil, 1, 0, nil, 1012 end end)
+    H.fire("QUEST_LOG_UPDATE")
+    H.advance(2.1)
+    eq(Joined(1012), string.format(L["Quest: %s"], "Red Silk Bandanas"), "quest aprendida do registro")
+    -- Desligar o aprendizado esconde e para de coletar
+    ns.Config:Set("gear.sourceLearned", false)
+    eq(Joined(1009), "", "aprendido desligado")
+    ns.Config:Set("gear.sourceLearned", true)
+    ns.db.gearLearned = nil
+    Sources:Reset()
+end)
+
+test("gear: origem e nota na tooltip do espaco e na janela", function()
+    ns.db.gearPlans = nil
+    FakeDataAddons()
+    GearWindow:Show()
+    GearWindow:AddItem("1001")
+    H.advance(0.2) -- redesenho agrupado
+    local parts = GearWindow:Parts()
+    H.script(parts.buttons[1], "OnEnter")
+    local lines = table.concat(S(GameTooltip).lines, "\n")
+    has(lines, L["Where to get it:"], "titulo da origem")
+    has(lines, "Darkmaster Gandling", "boss na tooltip")
+    -- Nota pelo popup
+    GearWindow:EditNote(1)
+    H.popup.editBox:SetText("  Ask the guild  ")
+    StaticPopupDialogs[H.popup.which].OnAccept(H.popup, H.popup.data)
+    eq(GearPlan:Get(1).note, "Ask the guild", "nota guardada")
+    H.advance(0.2)
+    H.script(parts.buttons[1], "OnEnter")
+    has(table.concat(S(GameTooltip).lines, "\n"), string.format(L["Note: %s"], "Ask the guild"), "nota na tooltip")
+    -- Espaco selecionado mostra a origem por extenso
+    H.script(parts.buttons[1], "OnClick", "LeftButton")
+    has(parts.details:GetText(), "Darkmaster Gandling", "origem nos detalhes")
+    has(parts.details:GetText(), "Ask the guild", "nota nos detalhes")
+    -- Nota vazia apaga
+    GearPlan:SetNote(1, "   ")
+    eq(GearPlan:Get(1).note, nil, "nota apagada")
+    -- Item sem origem conhecida
+    GearWindow:AddItem("1009")
+    H.advance(0.2)
+    H.script(parts.buttons[5], "OnEnter")
+    has(table.concat(S(GameTooltip).lines, "\n"), L["Unknown source."], "origem desconhecida")
+    GearWindow:Hide()
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+end)
+
 -- ----- Diagnósticos -----
 test("debug: /wu debug ui descreve o painel de Opcoes e os templates", function()
     local panel = CreateFrame("Frame", nil, UIParent)
@@ -2231,20 +2612,158 @@ test("debug: /wu debug swing le velocidade, eventos e a linha do tempo dos golpe
     set("UnitAttackSpeed", nil)
 end)
 
+test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o boneco", function()
+    -- Localizador de Grupos: 1 dungeon e 1 raid
+    set("GetLFGDungeonInfo", function(id)
+        if id == 18 then return "Deadmines", 1, 0, 15, 25, 20, 15, 25, 0, 0, "", 1, 5 end
+        if id == 48 then return "Molten Core", 2, 0, 60, 60, 60, 60, 60, 0, 0, "", 9, 40 end
+    end)
+    set("GetLFGDungeonNumEncounters", function() return 6 end)
+    set("GetInstanceInfo", function() return "Deadmines", "party", 1, "Normal", 5, 0, false, 36 end)
+    -- Coleção de aparências e tooltip: origem do item
+    local transmog = C_TransmogCollection
+    set("C_TransmogCollection", {
+        GetAppearanceSources = transmog.GetAppearanceSources,
+        GetItemInfo = function() return 7, 70 end,
+        GetSourceInfo = function() return { sourceType = 1, itemID = 1001 } end,
+        GetAppearanceSourceDrops = function() return { { instance = "Deadmines", encounter = "Rhahk'Zor" } } end,
+    })
+    set("TRANSMOG_SOURCE_1", "Boss Drop")
+    set("C_TooltipInfo", { GetHyperlink = function()
+        return { lines = { { leftText = "Helm" }, { leftText = "Binds when picked up" }, { leftText = "Head", rightText = "Plate" } } }
+    end })
+    set("C_LootTest", { GetLootThing = function() end })
+    -- Quests: concluídas, registro com questline e janela do NPC
+    local questLog = rawget(_G, "C_QuestLog")
+    set("C_QuestLog", {
+        GetAllCompletedQuestIDs = function() return { 1, 2, 3 } end,
+        GetNumQuestLogEntries = function() return 1 end,
+        GetInfo = function() return { questID = 55, title = "Red Silk Bandanas", level = 17 } end,
+    })
+    set("C_QuestLine", {
+        GetQuestLineInfo = function() return { questLineID = 9, questLineName = "Defias" } end,
+        GetQuestLineQuests = function() return { 54, 55, 56 } end,
+    })
+    set("GetQuestID", function() return 55 end)
+    set("GetTitleText", function() return "Red Silk Bandanas" end)
+    set("GetNumQuestChoices", function() return 1 end)
+    set("GetNumQuestRewards", function() return 0 end)
+    set("GetQuestItemLink", function() return H.link(1002) end)
+    H.fire("QUEST_DETAIL")
+    -- Recompensas lidas do registro pelo questID
+    set("GetNumQuestLogRewards", function() return 1 end)
+    set("GetNumQuestLogChoices", function() return 0 end)
+    set("GetQuestLogRewardInfo", function(i, id) if id == 55 then return "Bandana", 1, 1, 2, true, 1006, 20 end end)
+    set("GetQuestLogItemLink", function(kind, i, id) if id == 55 then return H.link(1006) end end)
+    -- Questie: drops do item e chain da quest
+    local questieDB = {
+        itemKeys = { name = 1, npcDrops = 2, vendors = 3 },
+        questKeys = { name = 1, preQuestSingle = 2, nextQuestInChain = 3 },
+        npcKeys = { name = 1, zoneID = 2 },
+        QueryItemSingle = function(id, key)
+            if id ~= 1004 then return nil end
+            return ({ name = "Shiny Helm", npcDrops = { 644 } })[key]
+        end,
+        QueryQuestSingle = function(id, key)
+            if id ~= 55 then return nil end
+            return ({ name = "Red Silk Bandanas", preQuestSingle = { 54 }, nextQuestInChain = 56 })[key]
+        end,
+        QueryNPCSingle = function(id, key) return ({ name = "Rhahk'Zor", zoneID = 1581 })[key] end,
+    }
+    set("QuestieLoader", { ImportModule = function(self, name) if name == "QuestieDB" then return questieDB end end })
+    -- ForeverDungeonJournal: addon externo com loot por boss
+    set("ForeverDungeonJournal_Toggle", function() end)
+    set("ForeverDungeonJournal_NS", {
+        ChainStepLabel = function() end,
+        DB = { Scholomance = { bosses = { { name = "Gandling", loot = { { 1004, "Trinket A", "Trinket", "Misc", 3 } } } } } },
+        QUEST_PREREQ_DETAILS = { [97413] = { name = "Step" } },
+    })
+    local addons = C_AddOns
+    set("C_AddOns", setmetatable({
+        GetNumAddOns = function() return 2 end,
+        GetAddOnInfo = function(i)
+            if i == 1 then return "ForeverDungeonJournal", "Forever Dungeon Journal" end
+            if i == 2 then return "Details", "Details!" end
+        end,
+    }, { __index = addons }))
+    -- Saque de um boss e o encontro
+    local oldGUID = rawget(_G, "UnitGUID")
+    set("UnitGUID", function(unit) if unit == "target" then return "Creature-0-1-2-3-644-0000AB" end return oldGUID and oldGUID(unit) end)
+    set("GetNumLootItems", function() return 1 end)
+    set("GetLootSlotLink", function() return H.link(1004) end)
+    set("GetLootSourceInfo", function() return "Creature-0-1-2-3-644-0000AB", 1 end)
+    H.fire("LOOT_OPENED")
+    H.fire("ENCOUNTER_END", 2741, "Rhahk'Zor", 1, 5, 1)
+
+    -- Link no formato do Forever: cor "|cnIQ3:" (o 3 não pode virar item)
+    ns.DebugGear:SetProbes("1004 |cnIQ3:|Hitem:1005::::::::60:::::|h[Leather Vest]|h|r")
+    local text = table.concat(ns.DebugGear:Report(), "\n")
+    has(text, "Encounter Journal (EJ_GetNumTiers): absent", "sem Diario")
+    has(text, "#18 Deadmines | type 1/0 | levels 15-25 | expansion 0 | difficulty 1 | players 5 | bosses 6", "dungeon do LFG")
+    has(text, "#48 Molten Core | type 2/0", "raid do LFG")
+    has(text, "total entries: 2", "total de entradas")
+    has(text, "C_LootTest.GetLootThing", "busca de APIs por nome")
+    has(text, "transmog: appearance 7 | source 70", "aparencia do item")
+    has(text, "sourceType=1", "tipo de origem")
+    has(text, "encounter=Rhahk'Zor", "local do drop")
+    has(text, "TRANSMOG_SOURCE_n: 1=Boss Drop", "nomes dos tipos")
+    has(text, "tooltip: Binds when picked up // Head | Plate", "linhas da tooltip")
+    has(text, "probe 1004", "item por ID")
+    has(text, "probe item:1005", "item por link")
+    has(text, "completed quests: 3", "quests concluidas")
+    has(text, "quest #55 Red Silk Bandanas (level 17)", "quest do registro")
+    has(text, "quests in line: 54, 55, 56", "questline")
+    has(text, "QUEST_DETAIL quest #55 Red Silk Bandanas", "janela do NPC")
+    has(text, "choice 1: " .. H.link(1002), "recompensa da janela")
+    has(text, "in Deadmines | party | difficulty 1 Normal | instance #36", "instancia do saque")
+    has(text, "(npc 644,", "criatura do saque")
+    has(text, "slot 1: " .. H.link(1004) .. " | source npc 644", "item do saque")
+    has(text, "ENCOUNTER_END (2741, Rhahk'Zor, 1, 5, 1) in Deadmines", "encontro com boss")
+    check(not text:find("probe 3:", 1, true), "cor do link do Forever nao vira item")
+    has(text, "reward 1: Bandana | 1 | 1 | 2 | true | 1006 | 20 | link " .. H.link(1006), "recompensa pelo questID")
+    has(text, "itemKeys: name, npcDrops, vendors", "campos de item do Questie")
+    has(text, "item 1004: name=Shiny Helm; npcDrops={644}", "drop pelo Questie")
+    has(text, "npc 644: name Rhahk'Zor | zone 1581", "NPC do drop")
+    has(text, "quest 55: name=Red Silk Bandanas; preQuestSingle={54}; nextQuestInChain=56", "chain pelo Questie")
+    has(text, "addon #1 ForeverDungeonJournal (Forever Dungeon Journal)", "addon do diario encontrado")
+    check(not text:find("addon #2 Details", 1, true), "so addons de dungeon journal")
+    has(text, "global functions: ForeverDungeonJournal_Toggle", "funcoes do diario")
+    has(text, "NS functions (1): ChainStepLabel", "funcoes do namespace")
+    has(text, "DB dungeons (1): Scholomance", "dungeons do diario")
+    has(text, "[bosses] 1 entries; [1] = name=Gandling | tables: loot(1)", "estrutura do boss")
+    has(text, "QUEST_PREREQ_DETAILS: 1 entries", "pre-requisitos de quest")
+    has(text, "NS[DB][Scholomance][bosses][1][loot][1][1] in {1004, Trinket A, Trinket, Misc, 3}", "item achado no diario")
+    has(text, "up 3: name=Gandling | tables: loot(1)", "boss do item")
+    has(text, "  slot 1 (head): ", "item equipado")
+    has(text, "DressUpModel methods: SetUnit, Undress, TryOn, Dress, SetItemTransmogInfo MISSING", "metodos do boneco")
+    check(not text:find("section error", 1, true), "secoes sem erro")
+
+    for _, name in ipairs({ "GetLFGDungeonInfo", "GetLFGDungeonNumEncounters", "GetInstanceInfo",
+        "TRANSMOG_SOURCE_1", "C_TooltipInfo", "C_LootTest", "C_QuestLine", "GetQuestID", "GetTitleText",
+        "GetNumQuestChoices", "GetNumQuestRewards", "GetQuestItemLink", "GetNumLootItems", "GetLootSlotLink",
+        "GetLootSourceInfo" }) do
+        set(name, nil)
+    end
+    set("UnitGUID", oldGUID)
+    set("C_TransmogCollection", transmog)
+    set("C_QuestLog", questLog)
+    ns.DebugGear:SetProbes("")
+end)
+
 test("addon: nenhum frame ouve COMBAT_LOG_EVENT_UNFILTERED (acao protegida no Forever)", function()
     for _, frame in ipairs(H.eventFrames) do
         check(not S(frame).events.COMBAT_LOG_EVENT_UNFILTERED, "frame registrou o log de combate")
     end
 end)
 
-for _, sub in ipairs({ "player", "bags", "character", "enchants", "editmode", "anchors", "trinkets", "wardrobe", "ui", "inspect", "power", "bank", "swing" }) do
+for _, sub in ipairs({ "player", "bags", "character", "enchants", "editmode", "anchors", "trinkets", "wardrobe", "ui", "inspect", "power", "bank", "swing", "gear" }) do
     test("debug: /wu debug " .. sub .. " gera o relatorio sem falhar", function()
         SlashCmdList.WOWUTILITIES("debug " .. sub)
         local edit = H.find(function(o) return S(o).kind == "EditBox" and S(o).parent == WowUtilitiesTextWindowScroll end)
         check(edit, "janela de texto")
         local text = edit:GetText()
         check(#text > 0, "relatorio vazio")
-        check(not text:find("failed", 1, true), "relatorio falhou: " .. text:sub(1, 300))
+        check(not text:find("failed", 1, true), "relatorio falhou: " .. (text:match("[^\n]*failed[^\n]*") or text:sub(1, 300)))
     end)
 end
 

@@ -251,6 +251,25 @@ Append(trinkets, {
     { slider = "trinkets.itemGap", label = L["Icon spacing"] },
 })
 
+local gear = {
+    { header = L["Gear planner"] },
+    { checkbox = "gear.enabled", label = L["Enable the gear planner"] },
+    { checkbox = "gear.characterButton", label = L["Button on the character window"], indent = 1 },
+    { text = L["Plan your best in slot gear: one plan or more per character, with the item level and what you already have."] .. " "
+             .. L["Open it with /wu gear or with the button on the character window."], font = "GameFontDisableSmall" },
+    { buttons = { { text = L["Open the gear planner"], width = 200, onClick = function() ns.GearWindow:Show() end } } },
+    { header = L["Where items come from"] },
+    { checkbox = "gear.sourceJournal", label = L["Use the ForeverDungeonJournal addon"] },
+    { text = function() return ns.GearItemSources:JournalDetected() and L["Detected."] or L["Not installed."] end,
+      font = "GameFontDisableSmall", indent = 1 },
+    { checkbox = "gear.sourceQuestie", label = L["Use the Questie addon"] },
+    { text = function() return ns.GearItemSources:QuestieDetected() and L["Detected."] or L["Not installed."] end,
+      font = "GameFontDisableSmall", indent = 1 },
+    { checkbox = "gear.sourceLearned", label = L["Learn sources while playing (loot and quests)"] },
+    { text = L["Sources show on the slot tooltip and, for the selected slot, in the planner window. Quests for another faction or class are hidden."],
+      font = "GameFontDisableSmall" },
+}
+
 -- ----------------------------------------------------------------
 -- Grupos (ordem da lista à esquerda)
 -- ----------------------------------------------------------------
@@ -266,5 +285,6 @@ Pages.GROUPS = {
         { id = "flight",   title = L["Flight"],   sections = { "taxi", "bar" },    rows = flight },
         { id = "vendor",   title = L["Vendor"],   sections = { "vendor" },         rows = vendor },
         { id = "trinkets", title = L["Trinkets"], sections = { "trinkets" },       rows = trinkets },
+        { id = "gear",     title = L["Gear planner"], sections = { "gear" },     rows = gear },
     } },
 }

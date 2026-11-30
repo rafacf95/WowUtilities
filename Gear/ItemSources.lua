@@ -1,0 +1,188 @@
+-- ============================================================
+--  ItemSources.lua
+--  De onde vem um item: junta as fontes (Strategy), na ordem de
+--  confiança: ForeverDungeonJournal, Questie, o que foi aprendido
+--  jogando. Cada uma liga/desliga por opção (gear.source*).
+--  Regras ao juntar:
+--  - quests de outra facção/classe ficam de fora;
+--  - bosses da mesma página viram uma linha ("Dungeon — A, B, C");
+--  - a mesma quest (ID) e a mesma criatura (ID ou nome) aparecem uma vez:
+--    a primeira fonte vence (as seguintes só completam o que faltar).
+--  Lines(itemID) devolve o texto pronto para tooltip e janela; a marca de
+--  quest concluída é calculada na hora (não fica no cache).
+-- ============================================================
+
+local _, ns = ...
+local L = ns.L
+
+local Sources = {}
+ns.GearItemSources = Sources
+
+local MAX_LINES = 6
+local DONE_ICON = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t"
+
+-- Ordem = prioridade
+local PROVIDERS = {
+    { option = "gear.sourceJournal", source = ns.GearSourceJournal },
+    { option = "gear.sourceQuestie", source = ns.GearSourceQuestie },
+    { option = "gear.sourceLearned", source = ns.GearSourceLearned },
+}
+
+local cache = {}
+
+function Sources:Reset() cache = {} end
+
+-- ----------------------------------------------------------------
+-- Filtro por facção e classe
+-- ----------------------------------------------------------------
+
+local function HasBit(mask, bit)
+    if type(mask) ~= "number" or mask <= 0 or type(bit) ~= "number" or bit < 1 then return true end
+    return math.floor(mask / 2 ^ (bit - 1)) % 2 == 1
+end
+
+local function Allowed(entry)
+    local faction = ns.SafeCall(UnitFactionGroup, "player")
+    if entry.faction and entry.faction ~= "Both" and faction and entry.faction ~= faction then return false end
+    local _, classFile, classID = ns.SafeCall(UnitClass, "player")
+    if entry.classOnly and classFile and entry.classOnly ~= classFile then return false end
+    local raceFn = rawget(_G, "UnitRace")
+    local raceID = type(raceFn) == "function" and select(3, ns.SafeCall(raceFn, "player")) or nil
+    if not HasBit(entry.races, raceID) then return false end
+    if not HasBit(entry.classes, classID) then return false end
+    return true
+end
+
+-- ----------------------------------------------------------------
+-- Junção
+-- ----------------------------------------------------------------
+
+local function Merge(list)
+    local out, quests, npcIDs, names, bosses = {}, {}, {}, {}, {}
+    local function Cover(id, name)
+        if id then npcIDs[id] = true end
+        if type(name) == "string" then names[name:lower()] = true end
+    end
+    local function Covered(id, name)
+        return (id and npcIDs[id]) or (type(name) == "string" and names[name:lower()])
+    end
+    for _, entry in ipairs(list) do
+        if entry.kind == "boss" then
+            local group = bosses[entry.place]
+            if not group then
+                group = { kind = "boss", place = entry.place, who = {} }
+                bosses[entry.place] = group
+                out[#out + 1] = group
+            end
+            if entry.who and not Covered(entry.npcIDs and entry.npcIDs[1], entry.who) then
+                table.insert(group.who, entry.who)
+            end
+            Cover(entry.npcIDs and entry.npcIDs[1], entry.who)
+        elseif entry.kind == "trash" then
+            out[#out + 1] = entry
+            for mob in tostring(entry.mobs or ""):gmatch("[^/]+") do Cover(nil, mob:match("^%s*(.-)%s*$")) end
+        elseif entry.kind == "quest" then
+            local first = quests[entry.questID]
+            if first then
+                first.giver = first.giver or entry.giver
+                first.questName = first.questName or entry.questName
+            else
+                quests[entry.questID] = entry
+                out[#out + 1] = entry
+            end
+        elseif entry.kind == "drop" then
+            local left = {}
+            for _, npc in ipairs(entry.npcs or {}) do
+                if not Covered(npc.id, npc.name) then left[#left + 1] = npc.name end
+                Cover(npc.id, npc.name)
+            end
+            if #left > 0 then out[#out + 1] = { kind = "drop", place = entry.place, who = left } end
+        elseif entry.kind == "looted" then
+            if not Covered(nil, entry.who) then out[#out + 1] = entry end
+            Cover(nil, entry.who)
+        else
+            out[#out + 1] = entry
+        end
+    end
+    return out
+end
+
+--- Origens do item (lista de entradas já filtradas e juntadas), com cache.
+function Sources:Lookup(id)
+    if type(id) ~= "number" then return {} end
+    if cache[id] then return cache[id] end
+    local all = {}
+    for _, provider in ipairs(PROVIDERS) do
+        if ns.Config:Get(provider.option) and provider.source:Available() then
+            local ok, list = pcall(provider.source.Lookup, provider.source, id)
+            if ok and type(list) == "table" then
+                for _, entry in ipairs(list) do
+                    if Allowed(entry) then all[#all + 1] = entry end
+                end
+            end
+        end
+    end
+    cache[id] = Merge(all)
+    return cache[id]
+end
+
+-- ----------------------------------------------------------------
+-- Texto
+-- ----------------------------------------------------------------
+
+local function With(text, place)
+    if type(place) == "string" and place ~= "" then return text .. " (" .. place .. ")" end
+    return text
+end
+
+local function QuestDone(questID)
+    local log = rawget(_G, "C_QuestLog")
+    if type(log) ~= "table" or type(log.IsQuestFlaggedCompleted) ~= "function" then return false end
+    return ns.SafeCall(log.IsQuestFlaggedCompleted, questID) == true
+end
+
+local FORMAT = {
+    boss = function(e)
+        if #e.who == 0 then return e.place end
+        return string.format(L["%s — %s"], e.place, table.concat(e.who, ", "))
+    end,
+    trash = function(e)
+        if e.mobs then return string.format(L["%s — trash (%s)"], e.place, e.mobs) end
+        return string.format(L["%s — trash"], e.place)
+    end,
+    quest = function(e)
+        local text = With(string.format(L["Quest: %s"], e.questName or ("#" .. tostring(e.questID))), e.giver)
+        if QuestDone(e.questID) then text = text .. " " .. DONE_ICON end
+        return text
+    end,
+    drop = function(e) return With(string.format(L["Drop: %s"], table.concat(e.who, ", ")), e.place) end,
+    worldDrop = function(e) return string.format(L["World drop (%d creatures)"], e.count) end,
+    vendor = function(e) return With(string.format(L["Vendor: %s"], e.who), e.place) end,
+    object = function(e) return string.format(L["Container: %s"], e.who) end,
+    looted = function(e) return With(string.format(L["Looted from %s"], e.who), e.place) end,
+}
+
+--- Linhas de texto da origem (vazia se nenhuma fonte souber).
+function Sources:Lines(id)
+    local lines = {}
+    local list = self:Lookup(id)
+    for i, entry in ipairs(list) do
+        if i > MAX_LINES then
+            lines[#lines + 1] = string.format(L["... and %d more."], #list - MAX_LINES)
+            break
+        end
+        local format = FORMAT[entry.kind]
+        local ok, text = pcall(format or tostring, entry)
+        if ok and type(text) == "string" then lines[#lines + 1] = text end
+    end
+    return lines
+end
+
+--- Situação das fontes externas, para a página de opções.
+function Sources:JournalDetected() return ns.GearSourceJournal:Available() end
+function Sources:QuestieDetected() return ns.GearSourceQuestie:Available() end
+
+ns.Bus:Subscribe("GEAR_SOURCES_CHANGED", function() Sources:Reset() end)
+ns.Bus:Subscribe("CONFIG_CHANGED", function(path)
+    if type(path) == "string" and (path == "gear" or path:find("^gear%.source")) then Sources:Reset() end
+end)

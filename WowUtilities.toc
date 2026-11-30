@@ -84,7 +84,10 @@ Gear\Sources\SourceQuestie.lua
 Gear\Sources\SourceLearned.lua
 Gear\QuestChain.lua
 Gear\ItemSources.lua
+Gear\GearStats.lua
+Gear\GearPlanCode.lua
 Gear\GearSlotButton.lua
+Gear\GearStatsPanel.lua
 Gear\GearWindow.lua
 
 Debug.lua

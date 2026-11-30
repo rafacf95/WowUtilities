@@ -63,6 +63,8 @@ instead of many, and each one can be turned on or off separately.
   quests while you play. Quests for another faction or class are hidden. Add a note to any slot.
 - **Quest chains**: for quest rewards, how many steps of the chain you have done and the next one
   (who gives it and where); the selected slot shows the whole chain.
+- **Plan stats**: total stats of the plan and the difference to what you have equipped.
+- **Export and import** plans as text, or import a plain list of item IDs or links.
 
 ## Positioning
 
@@ -133,6 +135,7 @@ Utilidades para o **WoW Forever** reunidas num só addon, cada uma ligável e de
   Mostra de onde vem cada item (dungeon e boss, trash, quest, drop, vendedor), lendo os addons
   opcionais ForeverDungeonJournal e Questie e aprendendo com seus saques e quests.
   Para recompensas de quest, mostra a chain: passos feitos e o próximo (quem entrega e onde).
+  Soma dos atributos do plano comparada ao equipado; exportar e importar planos como texto.
 
 Com o addon opcional **LibEditMode**, a barra de voo, a barra de recurso e o seletor de berloques são posicionados
 pelo **Modo de Edição** do jogo (por layout, com âncora em outras janelas). Sem ele, destrave e

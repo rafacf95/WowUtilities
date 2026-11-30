@@ -2554,6 +2554,110 @@ test("gear: origem e nota na tooltip do espaco e na janela", function()
     Sources:Reset()
 end)
 
+-- ----- Planejador: atributos e exportar/importar -----
+local function FakeStats()
+    local stats = {
+        [1001] = { ITEM_MOD_STRENGTH_SHORT = 10 },
+        [1003] = { ITEM_MOD_STRENGTH_SHORT = 5, ITEM_MOD_STAMINA_SHORT = 8 },
+        [1009] = { ITEM_MOD_STRENGTH_SHORT = 12, ITEM_MOD_STAMINA_SHORT = 3, RESISTANCE0_NAME = 100 },
+        [1007] = { ITEM_MOD_INTELLECT_SHORT = 4 },
+        [1010] = { ITEM_MOD_STRENGTH_SHORT = 20, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 50.5 },
+    }
+    local item = C_Item
+    set("C_Item", setmetatable({ GetItemStats = function(link)
+        local id = tonumber(tostring(link):match("item:(%d+)"))
+        return stats[id] or {}
+    end }, { __index = item }))
+    set("ITEM_MOD_STRENGTH_SHORT", "Strength")
+    set("ITEM_MOD_STAMINA_SHORT", "Stamina")
+    set("ITEM_MOD_INTELLECT_SHORT", "Intellect")
+    set("RESISTANCE0_NAME", "Armor")
+end
+
+test("gear: soma dos atributos do plano e diferenca para o equipado", function()
+    ns.db.gearPlans = nil
+    FakeStats()
+    -- Equipado (mock): 1001 cabeca, 1003 peito, 1007 anel, 1006 berloque
+    GearPlan:Place({ id = 1001, equipLoc = "INVTYPE_HEAD" })
+    GearPlan:Place({ id = 1009, equipLoc = "INVTYPE_CHEST" })
+    GearPlan:Place({ id = 1010, equipLoc = "INVTYPE_2HWEAPON" })
+    local rows, dps = ns.GearStats:Rows()
+    eq(rows[1].label, "Strength", "forca primeiro, nome do jogo")
+    eq(rows[1].plan, 42, "forca do plano")
+    eq(rows[1].delta, 27, "forca a mais que o equipado")
+    eq(rows[2].label, "Stamina", "vigor")
+    eq(rows[2].delta, -5, "vigor a menos")
+    eq(rows[3].label, "Intellect", "intelecto so no equipado")
+    eq(rows[3].plan, 0, "intelecto fora do plano")
+    eq(rows[4].label, "Armor", "armadura")
+    eq(dps.plan, 50.5, "dps da arma a parte")
+    for _, row in ipairs(rows) do check(row.key ~= "ITEM_MOD_DAMAGE_PER_SECOND_SHORT", "dps fora da soma") end
+    -- Painel
+    GearWindow:Show()
+    ns.GearStatsPanel:Toggle(GearWindow:Parts().frame)
+    check(ns.GearStatsPanel:IsShown(), "painel aberto")
+    local lines = ns.GearStatsPanel:Lines()
+    eq(lines[1].label, "Strength", "linha da forca")
+    eq(lines[1].value, "42 |cff40d040(+27)|r", "valor e diferenca em verde")
+    eq(lines[2].value, "3 |cffff5050(-5)|r", "perda em vermelho")
+    eq(lines[#lines].label, L["Weapon damage per second"], "dps no fim")
+    eq(lines[#lines].value, "50.5 |cff40d040(+50.5)|r", "dps com uma casa")
+    -- Plano vazio
+    GearPlan:Clear(1); GearPlan:Clear(5); GearPlan:Clear(16)
+    ns.GearStatsPanel:Refresh()
+    eq(ns.GearStatsPanel:Lines()[1].value, "0 |cffff5050(-15)|r", "plano vazio mostra a perda")
+    ns.GearStatsPanel:Toggle(GearWindow:Parts().frame)
+    check(not ns.GearStatsPanel:IsShown(), "painel fechado")
+    GearWindow:Hide()
+end)
+
+test("gear: exportar e importar planos (codigo e lista de itens)", function()
+    ns.db.gearPlans = nil
+    local Code = ns.GearPlanCode
+    GearPlan:Place({ id = 1001, equipLoc = "INVTYPE_HEAD" })
+    GearPlan:Place({ id = 1009, equipLoc = "INVTYPE_CHEST" })
+    GearPlan:Place({ id = 1010, equipLoc = "INVTYPE_2HWEAPON" })
+    local code = Code:Export()
+    eq(code, "WU1:" .. L["BiS"] .. ":1=1001;5=1009;16=1010", "codigo do plano")
+    -- Ida e volta: cria um plano novo com nome livre
+    local added, skipped, name = Code:Import(code)
+    eq(added, 3, "itens importados")
+    eq(skipped, 0, "nada pulado")
+    eq(name, L["BiS"] .. " (2)", "nome sem repetir")
+    eq(#GearPlan:Plans(), 2, "plano novo")
+    eq(GearPlan:Active().name, name, "plano novo selecionado")
+    eq(GearPlan:Get(16).id, 1010, "arma no espaco certo")
+    -- Nome com caracteres do formato
+    GearPlan:Rename(GearPlan:ActiveIndex(), "A:B;50%")
+    code = Code:Export()
+    has(code, "WU1:A%3AB%3B50%25:", "nome escapado")
+    eq(Code:Parse(code).name, "A:B;50%", "nome de volta")
+    -- Lista de IDs e links: cada item no espaco do seu tipo
+    added, skipped, name = Code:Import("1004, 1005 " .. H.link(1007) .. " 999999 1002")
+    eq(added, 3, "berloques e anel")
+    eq(skipped, 2, "inexistente e pocao pulados")
+    eq(name, L["Imported"], "nome padrao")
+    eq(GearPlan:Get(13).id, 1004, "primeiro berloque")
+    eq(GearPlan:Get(14).id, 1005, "segundo berloque")
+    eq(GearPlan:Get(11).id, 1007, "anel pelo link")
+    -- Texto invalido
+    eq(Code:Import("hello there"), nil, "texto invalido")
+    eq(#GearPlan:Plans(), 3, "nenhum plano criado pelo invalido")
+    -- Pela janela: exportar abre a caixa de texto; importar mostra o resultado
+    GearWindow:Show()
+    GearWindow:ExportPlan()
+    local edit = H.find(function(o) return S(o).kind == "EditBox" and S(o).parent == WowUtilitiesTextWindowScroll end)
+    has(edit:GetText(), "WU1:", "codigo na caixa de texto")
+    GearWindow:ImportPlan()
+    H.popup.editBox:SetText("1003")
+    StaticPopupDialogs[H.popup.which].OnAccept(H.popup, H.popup.data)
+    has(GearWindow:Parts().status:GetText(), string.format(L["Plan \"%s\" created: %d item(s) added, %d skipped."],
+        L["Imported"] .. " (2)", 1, 0), "mensagem da importacao")
+    eq(GearWindow:ImportText("nada"), nil, "invalido pela janela")
+    has(GearWindow:Parts().status:GetText(), L["Paste a plan code or a list of item IDs or links."], "aviso do invalido")
+    GearWindow:Hide()
+end)
+
 -- ----- Diagnósticos -----
 test("debug: /wu debug ui descreve o painel de Opcoes e os templates", function()
     local panel = CreateFrame("Frame", nil, UIParent)

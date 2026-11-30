@@ -26,6 +26,7 @@ local COLUMN_HEIGHT = 8 * (ns.GearSlotButton.SIZE + 8) - 8
 local COALESCE_SECONDS = 0.1
 local NAME_POPUP, DELETE_POPUP = "WOWUTILITIES_GEAR_PLAN_NAME", "WOWUTILITIES_GEAR_PLAN_DELETE"
 local NOTE_POPUP = "WOWUTILITIES_GEAR_NOTE"
+local IMPORT_POPUP = "WOWUTILITIES_GEAR_IMPORT"
 local ITEM_EVENTS = { "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }
 
 local frame, model, dropdown, input, status, summary, details, charButton
@@ -196,6 +197,7 @@ function Window:Refresh()
     UpdateDetails()
     if dropdown and dropdown.Refresh then dropdown:Refresh() end
     if summary then summary:SetText(Summary(plan)) end
+    ns.GearStatsPanel:Refresh()
 end
 
 local function Queue()
@@ -249,6 +251,15 @@ local function RegisterPopups()
         EditBoxOnEscapePressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEscapePressed,
         timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
     }
+    StaticPopupDialogs[IMPORT_POPUP] = {
+        text = "%s", button1 = L["Import"], button2 = CANCEL or "Cancel",
+        hasEditBox = 1, maxLetters = 4000,
+        OnShow = StaticPopupDialogs[NAME_POPUP].OnShow,
+        OnAccept = AcceptName,
+        EditBoxOnEnterPressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEnterPressed,
+        EditBoxOnEscapePressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEscapePressed,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+    }
     StaticPopupDialogs[DELETE_POPUP] = {
         text = L["Delete the plan \"%s\"?"], button1 = L["Delete"], button2 = CANCEL or "Cancel",
         OnAccept = function(_, data) if data and data.onAccept then data.onAccept() end end,
@@ -284,6 +295,31 @@ function Window:EditNote(slotID)
     local slot = Slots:Get(slotID)
     StaticPopup_Show(NOTE_POPUP, string.format(L["Note for %s (empty deletes):"], slot and slot.label or "?"), nil,
         { initial = entry.note or "", onAccept = function(text) Plan:SetNote(slotID, text) end })
+end
+
+--- Código do plano ativo numa caixa de texto já selecionada (Ctrl+C).
+function Window:ExportPlan()
+    local code = ns.GearPlanCode:Export()
+    if not code then return end
+    ns.TextWindow:Show(L["Gear plan code"], code)
+end
+
+--- Cria um plano novo a partir de um código ou de uma lista de IDs/links.
+function Window:ImportText(text)
+    local added, skipped, name = ns.GearPlanCode:Import(text)
+    if not added then
+        SetStatus(L["Paste a plan code or a list of item IDs or links."], true)
+        return nil
+    end
+    SetStatus(string.format(L["Plan \"%s\" created: %d item(s) added, %d skipped."], name, added, skipped), skipped > 0)
+    return added
+end
+
+function Window:ImportPlan()
+    RegisterPopups()
+    if type(StaticPopup_Show) ~= "function" then return end
+    StaticPopup_Show(IMPORT_POPUP, L["Paste a plan code, or item IDs or links separated by spaces:"], nil,
+        { initial = "", onAccept = function(text) Window:ImportText(text) end })
 end
 
 function Window:DeletePlan()
@@ -412,7 +448,14 @@ local function BuildInput()
     details:SetJustifyV("TOP")
 
     summary = Skin.Text(frame, "", "GameFontHighlight")
-    summary:SetPoint("BOTTOMLEFT", SIDE, 18)
+    summary:SetPoint("BOTTOMLEFT", SIDE, 48)
+
+    local import = W.Button(frame, L["Import"], 96, function() Window:ImportPlan() end)
+    import:SetPoint("BOTTOMRIGHT", -SIDE, 14)
+    local export = W.Button(frame, L["Export"], 96, function() Window:ExportPlan() end)
+    export:SetPoint("RIGHT", import, "LEFT", -4, 0)
+    local stats = W.Button(frame, L["Stats"], 110, function() ns.GearStatsPanel:Toggle(frame) end)
+    stats:SetPoint("RIGHT", export, "LEFT", -4, 0)
 end
 
 local function Build()

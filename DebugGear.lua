@@ -2,6 +2,7 @@
 --  DebugGear.lua
 --  /wu debug gear                 relatório
 --  /wu debug gear <id|link> ...   inclui esses itens na amostra
+--  /wu debug gear q<questID>      examina a chain dessa quest
 --  Diagnóstico para o futuro planejador de equipamento: o que o cliente
 --  oferece para saber de onde vem um item. O Forever NÃO tem Diário de
 --  Aventura (informado pelo usuário), então o relatório procura outras
@@ -86,6 +87,7 @@ local quests = {}     -- janelas de quest vistas no NPC
 local loots = {}      -- janelas de saque vistas
 local encounters = {} -- ENCOUNTER_START/END vistos
 local probes = {}     -- itens pedidos em /wu debug gear <id|link>
+local questProbes = {} -- quests pedidas em /wu debug gear q<id>
 local model           -- boneco 3D oculto (criado uma vez)
 
 local function Resolve(path)
@@ -680,6 +682,129 @@ local function ForeverJournal(add)
     end
 end
 
+-- ----------------------------------------------------------------
+-- Chains de quest (fase 4 do planejador): formato das tabelas do
+-- ForeverDungeonJournal e chain montada pelo Questie
+-- ----------------------------------------------------------------
+
+local MAX_CHAIN = 15
+
+local function QuestDone(questID)
+    local log = rawget(_G, "C_QuestLog")
+    if type(log) ~= "table" or type(log.IsQuestFlaggedCompleted) ~= "function" then return nil end
+    return ns.SafeCall(log.IsQuestFlaggedCompleted, questID)
+end
+
+--- Quests ligadas aos itens da amostra (recompensas no diário e no Questie) e as pedidas com q<ID>.
+local function ChainQuestIDs()
+    local ids, seen = {}, {}
+    local function Add(id)
+        if type(id) == "number" and id > 0 and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+    end
+    for _, id in ipairs(questProbes) do Add(id) end
+    local db = QuestieDB()
+    for _, item in ipairs(ItemIDs()) do
+        for _, entry in ipairs(ns.GearSourceJournal and ns.GearSourceJournal:Lookup(item) or {}) do
+            if entry.kind == "quest" then Add(entry.questID) end
+        end
+        if db and type(db.QueryItemSingle) == "function" then
+            local ok, list = pcall(db.QueryItemSingle, item, "questRewards")
+            if ok and type(list) == "table" then for _, q in ipairs(list) do Add(q) end end
+        end
+    end
+    return ids
+end
+
+local function JournalTables(add, nsTable)
+    for _, name in ipairs({ "QUEST_PREREQ_CHAINS", "QUEST_GUIDE_CHAINS", "QUEST_BREADCRUMBS", "QUEST_DONE_BY", "TIER05_LAST" }) do
+        local t = nsTable[name]
+        if type(t) == "table" then
+            local keys = {}
+            for k in pairs(t) do keys[#keys + 1] = k end
+            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+            add(string.format("  NS.%s: %d entries", name, #keys))
+            for i = 1, math.min(#keys, 3) do
+                add(string.format("    [%s] = %s", tostring(keys[i]), Flat(t[keys[i]])))
+            end
+        else
+            add("  NS." .. name .. ": " .. Show(t))
+        end
+    end
+end
+
+--- Chain pelo Questie: anda para trás (preQuestSingle/preQuestGroup) e para frente (nextQuestInChain).
+local function QuestieChain(db, questID)
+    local function Q(id, key)
+        local ok, value = pcall(db.QueryQuestSingle, id, key)
+        if ok then return value end
+    end
+    local back, seen, current = {}, { [questID] = true }, questID
+    for _ = 1, MAX_CHAIN do
+        local pre = Q(current, "preQuestSingle")
+        local prev = type(pre) == "table" and pre[1] or nil
+        if not prev then
+            local group = Q(current, "preQuestGroup")
+            prev = type(group) == "table" and group[1] or nil
+        end
+        if type(prev) ~= "number" or seen[prev] then break end
+        seen[prev] = true
+        table.insert(back, 1, prev)
+        current = prev
+    end
+    local chain = back
+    chain[#chain + 1] = questID
+    current = questID
+    for _ = 1, MAX_CHAIN do
+        local nextID = Q(current, "nextQuestInChain")
+        if type(nextID) ~= "number" or nextID <= 0 or seen[nextID] then break end
+        seen[nextID] = true
+        chain[#chain + 1] = nextID
+        current = nextID
+    end
+    local parts = {}
+    for i, id in ipairs(chain) do
+        parts[#parts + 1] = string.format("%d. %s #%d%s%s", i, Show(Q(id, "name")), id,
+            QuestDone(id) and " [done]" or "", id == questID and " <" or "")
+    end
+    return parts, Q(questID, "breadcrumbs"), Q(questID, "preQuestGroup")
+end
+
+local function Chains(add)
+    add("")
+    add("== Quest chains ==")
+    local nsTable = rawget(_G, "ForeverDungeonJournal_NS")
+    if type(nsTable) == "table" then pcall(JournalTables, add, nsTable) else add("  ForeverDungeonJournal_NS: missing") end
+    local db = QuestieDB()
+    local ids = ChainQuestIDs()
+    if #ids == 0 then add("  (no quests: probe a quest reward item, or /wu debug gear q<questID>)") end
+    for _, questID in ipairs(ids) do
+        add(string.format("  quest #%d (done %s)", questID, Show(QuestDone(questID))))
+        if type(nsTable) == "table" then
+            for _, name in ipairs({ "QUEST_PREREQ_CHAINS", "QUEST_PREREQ_DETAILS", "QUEST_BREADCRUMBS", "QUEST_DONE_BY" }) do
+                local t = nsTable[name]
+                if type(t) == "table" and t[questID] ~= nil then
+                    add(string.format("    FDJ %s[%d] = %s", name, questID, Flat(t[questID])))
+                end
+            end
+            -- Onde mais o ID aparece nas tabelas de chain (como valor)
+            local roots = {}
+            for _, name in ipairs({ "QUEST_PREREQ_CHAINS", "QUEST_GUIDE_CHAINS" }) do
+                if type(nsTable[name]) == "table" then roots[#roots + 1] = { name = name, value = nsTable[name] } end
+            end
+            local hits = FindID(roots, questID)
+            for _, hit in ipairs(hits) do add("    FDJ in " .. hit.path .. " = " .. Flat(hit.parent)) end
+        end
+        if db and type(db.QueryQuestSingle) == "function" then
+            local parts, crumbs, group = QuestieChain(db, questID)
+            add("    Questie chain: " .. table.concat(parts, " > "))
+            if crumbs ~= nil then add("    Questie breadcrumbs: " .. Flat(crumbs)) end
+            if group ~= nil then add("    Questie preQuestGroup: " .. Flat(group)) end
+        else
+            add("    Questie: unavailable")
+        end
+    end
+end
+
 local function Collected(add)
     add("")
     add("== Seen while playing (since load) ==")
@@ -744,7 +869,7 @@ function Gear:Report()
     local lines = {}
     local function add(text) lines[#lines + 1] = text end
     add("WowUtilities gear planner debug (read-only)")
-    for _, section in ipairs({ Environment, ApiPresence, Search, Addons, Dungeons, Items, Quests, Questie, ForeverJournal, Collected, Model, Events }) do
+    for _, section in ipairs({ Environment, ApiPresence, Search, Addons, Dungeons, Items, Quests, Questie, ForeverJournal, Chains, Collected, Model, Events }) do
         local ok, err = pcall(section, add)
         if not ok then add("  (section error: " .. tostring(err) .. ")") end
     end
@@ -754,7 +879,11 @@ end
 --- Itens de "/wu debug gear 19019 |Hitem:...|h": IDs e links, sem repetir.
 function Gear:SetProbes(arg)
     wipe(probes)
+    wipe(questProbes)
     local text = type(arg) == "string" and arg or ""
+    -- "q97414": quest para a seção de chains
+    for id in text:gmatch("%f[%w][qQ](%d+)") do questProbes[#questProbes + 1] = tonumber(id) end
+    text = text:gsub("%f[%w][qQ]%d+", "")
     for link in text:gmatch("|H(item:[^|]+)|h") do probes[#probes + 1] = link end
     -- Cor do link: "|cffxxxxxx" ou, no Forever, "|cnIQ3:" (o "3" não é ID de item)
     text = text:gsub("|H.-|h.-|h", ""):gsub("|c[^|]*", ""):gsub("|r", "")

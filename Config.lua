@@ -111,6 +111,7 @@ local DEFAULTS = {
         sourceJournal   = true, -- origem pelo addon ForeverDungeonJournal (se instalado)
         sourceQuestie   = true, -- origem pelo Questie (se instalado)
         sourceLearned   = true, -- origem aprendida jogando (saques e quests)
+        showChains      = true, -- chain de quests até a quest que dá o item
     },
     -- Planos (gearPlans), banco lembrado (gearBank) e origens aprendidas (gearLearned) ficam fora
     -- de DEFAULTS: "Defaults" não os apaga

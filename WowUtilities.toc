@@ -82,6 +82,7 @@ Gear\GearOwnership.lua
 Gear\Sources\SourceJournal.lua
 Gear\Sources\SourceQuestie.lua
 Gear\Sources\SourceLearned.lua
+Gear\QuestChain.lua
 Gear\ItemSources.lua
 Gear\GearSlotButton.lua
 Gear\GearWindow.lua

@@ -266,6 +266,7 @@ local gear = {
     { text = function() return ns.GearItemSources:QuestieDetected() and L["Detected."] or L["Not installed."] end,
       font = "GameFontDisableSmall", indent = 1 },
     { checkbox = "gear.sourceLearned", label = L["Learn sources while playing (loot and quests)"] },
+    { checkbox = "gear.showChains", label = L["Show quest chains (steps done and the next one)"] },
     { text = L["Sources show on the slot tooltip and, for the selected slot, in the planner window. Quests for another faction or class are hidden."],
       font = "GameFontDisableSmall" },
 }

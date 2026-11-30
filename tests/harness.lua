@@ -2452,6 +2452,72 @@ test("gear: origem aprendida jogando (saque e registro de quests)", function()
     Sources:Reset()
 end)
 
+test("gear: chain de quests pelo diario, com passo do Forever e quest equivalente", function()
+    FakeDataAddons()
+    local journal = rawget(_G, "ForeverDungeonJournal_NS")
+    journal.QUEST_PREREQ_CHAINS = { [4974] = {
+        { id = 98325, name = "Blood and Thunder" },
+        { id = 4903, name = "Warlord's Command", needsDungeon = true },
+    } }
+    journal.QUEST_PREREQ_DETAILS = { [4903] = { pickup = "Rexxar, Desolace" } }
+    journal.QUEST_DONE_BY = { [98325] = { 98326 } }
+    local done = { [98326] = true }
+    set("C_QuestLog", { IsQuestFlaggedCompleted = function(id) return done[id] == true end })
+    ns.GearQuestChain:Reset()
+    Sources:Reset()
+    local lines = Sources:Lines(1004)
+    eq(#lines, 2, "quest + resumo da chain")
+    eq(lines[2], "   " .. string.format(L["Chain: %d of %d done — next: %s"], 1, 3, "Warlord's Command" .. L[" (dungeon)"])
+        .. " (Rexxar, Desolace)", "resumo: feito pela equivalente, proximo com quem entrega")
+    local full = Sources:Lines(1004, { fullChain = true })[2]
+    has(full, L["Chain:"], "chain inteira")
+    has(full, "ReadyCheck-Ready:0|t|cff40d0401. Blood and Thunder|r", "passo feito")
+    has(full, "|cffffd1002. Warlord's Command", "proximo em destaque")
+    has(full, "3. For The Horde!", "ultimo passo e a quest do item")
+    -- Tudo feito
+    done[4903], done[4974] = true, true
+    eq(Sources:Lines(1004)[2], "   " .. string.format(L["Chain complete (%d steps)"], 3), "chain completa")
+    -- Opcao desligada: so a linha da quest
+    ns.Config:Set("gear.showChains", false)
+    eq(#Sources:Lines(1004), 1, "sem chain com a opcao desligada")
+    ns.Config:Set("gear.showChains", true)
+    ns.GearQuestChain:Reset()
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+end)
+
+test("gear: chain pelo Questie quando o diario nao tem a quest", function()
+    FakeDataAddons()
+    -- Questie: 6000 <- 5999 (iniciada por Thrall); item 1011 vem da 6000
+    local loader = rawget(_G, "QuestieLoader")
+    local db = loader:ImportModule("QuestieDB")
+    local items, quests = db.QueryItemSingle, db.QueryQuestSingle
+    db.QueryItemSingle = function(id, key)
+        if id == 1011 and key == "questRewards" then return { 6000 } end
+        return items(id, key)
+    end
+    db.QueryQuestSingle = function(id, key)
+        local extra = {
+            [6000] = { name = "Final Step", preQuestSingle = { 5999 } },
+            [5999] = { name = "First Step", startedBy = { { 9000 } } },
+        }
+        if extra[id] then return extra[id][key] end
+        return quests(id, key)
+    end
+    set("C_QuestLog", { IsQuestFlaggedCompleted = function() return false end })
+    ns.GearQuestChain:Reset()
+    Sources:Reset()
+    local lines = Sources:Lines(1011)
+    eq(lines[1], string.format(L["Quest: %s"], "Final Step"), "quest pelo Questie")
+    eq(lines[2], "   " .. string.format(L["Chain: %d of %d done — next: %s"], 0, 2, "First Step") .. " (Thrall)",
+        "chain montada pelo Questie")
+    -- Quest sem passos anteriores: sem linha de chain
+    eq(#Sources:Lines(1007), 1, "vendedor sem chain")
+    ns.GearQuestChain:Reset()
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+end)
+
 test("gear: origem e nota na tooltip do espaco e na janela", function()
     ns.db.gearPlans = nil
     FakeDataAddons()
@@ -2677,6 +2743,7 @@ test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o bon
         ChainStepLabel = function() end,
         DB = { Scholomance = { bosses = { { name = "Gandling", loot = { { 1004, "Trinket A", "Trinket", "Misc", 3 } } } } } },
         QUEST_PREREQ_DETAILS = { [97413] = { name = "Step" } },
+        QUEST_PREREQ_CHAINS = { [55] = { 54, 55, 56 } },
     })
     local addons = C_AddOns
     set("C_AddOns", setmetatable({
@@ -2696,7 +2763,7 @@ test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o bon
     H.fire("ENCOUNTER_END", 2741, "Rhahk'Zor", 1, 5, 1)
 
     -- Link no formato do Forever: cor "|cnIQ3:" (o 3 não pode virar item)
-    ns.DebugGear:SetProbes("1004 |cnIQ3:|Hitem:1005::::::::60:::::|h[Leather Vest]|h|r")
+    ns.DebugGear:SetProbes("q55 1004 |cnIQ3:|Hitem:1005::::::::60:::::|h[Leather Vest]|h|r")
     local text = table.concat(ns.DebugGear:Report(), "\n")
     has(text, "Encounter Journal (EJ_GetNumTiers): absent", "sem Diario")
     has(text, "#18 Deadmines | type 1/0 | levels 15-25 | expansion 0 | difficulty 1 | players 5 | bosses 6", "dungeon do LFG")
@@ -2720,6 +2787,10 @@ test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o bon
     has(text, "slot 1: " .. H.link(1004) .. " | source npc 644", "item do saque")
     has(text, "ENCOUNTER_END (2741, Rhahk'Zor, 1, 5, 1) in Deadmines", "encontro com boss")
     check(not text:find("probe 3:", 1, true), "cor do link do Forever nao vira item")
+    check(not text:find("probe 55", 1, true), "q55 e quest, nao item")
+    has(text, "NS.QUEST_PREREQ_CHAINS: 1 entries", "tabela de chains do diario")
+    has(text, "FDJ QUEST_PREREQ_CHAINS[55] = {54, 55, 56}", "chain da quest no diario")
+    has(text, "Questie chain: 1. nil #54 > 2. Red Silk Bandanas #55 < > 3. nil #56", "chain pelo Questie")
     has(text, "reward 1: Bandana | 1 | 1 | 2 | true | 1006 | 20 | link " .. H.link(1006), "recompensa pelo questID")
     has(text, "itemKeys: name, npcDrops, vendors", "campos de item do Questie")
     has(text, "item 1004: name=Shiny Helm; npcDrops={644}", "drop pelo Questie")

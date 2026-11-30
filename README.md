@@ -61,6 +61,8 @@ instead of many, and each one can be turned on or off separately.
   and a check mark when done), creature drops and vendors. Reads the optional **ForeverDungeonJournal**
   and **Questie** addons when installed (nothing is copied), and also learns from your own loot and
   quests while you play. Quests for another faction or class are hidden. Add a note to any slot.
+- **Quest chains**: for quest rewards, how many steps of the chain you have done and the next one
+  (who gives it and where); the selected slot shows the whole chain.
 
 ## Positioning
 
@@ -130,6 +132,7 @@ Utilidades para o **WoW Forever** reunidas num só addon, cada uma ligável e de
   level médio e marca o que você já tem (equipado, nas bolsas ou no banco).
   Mostra de onde vem cada item (dungeon e boss, trash, quest, drop, vendedor), lendo os addons
   opcionais ForeverDungeonJournal e Questie e aprendendo com seus saques e quests.
+  Para recompensas de quest, mostra a chain: passos feitos e o próximo (quem entrega e onde).
 
 Com o addon opcional **LibEditMode**, a barra de voo, a barra de recurso e o seletor de berloques são posicionados
 pelo **Modo de Edição** do jogo (por layout, com âncora em outras janelas). Sem ele, destrave e

@@ -19,7 +19,7 @@ ns.GearWindow = Window
 local W, Skin = ns.Widgets, ns.Skin
 local Slots, Plan, Items, Ownership = ns.GearSlots, ns.GearPlan, ns.GearItems, ns.GearOwnership
 
-local WIDTH, HEIGHT = 600, 690
+local WIDTH, HEIGHT = 600, 760
 local SIDE = 22            -- margem lateral das colunas
 local TOP = -80            -- topo das colunas de espaços
 local COLUMN_HEIGHT = 8 * (ns.GearSlotButton.SIZE + 8) - 8
@@ -55,9 +55,9 @@ local function UpdateDetails()
     local entry = selected and Plan:Get(selected)
     if not entry then details:SetText("") return end
     local info = Items:Info(entry.id, entry.link)
-    local lines = ns.GearItemSources:Lines(entry.id)
-    local text = string.format(L["Where to get %s:"], info.name or ("#" .. entry.id)) .. " "
-        .. (#lines > 0 and table.concat(lines, "  |  ") or L["Unknown source."])
+    local lines = ns.GearItemSources:Lines(entry.id, { fullChain = true })
+    local text = string.format(L["Where to get %s:"], info.name or ("#" .. entry.id)) .. "\n"
+        .. (#lines > 0 and table.concat(lines, "\n") or L["Unknown source."])
     if entry.note then text = text .. "\n" .. string.format(L["Note: %s"], entry.note) end
     details:SetText(text)
 end
@@ -431,7 +431,12 @@ local function Build()
     BuildInput()
     -- O Questie leva alguns segundos para preparar os dados após o login: a cada abertura
     -- as origens são consultadas de novo (nada fica preso a uma consulta feita cedo demais)
-    frame:SetScript("OnShow", function() ns.GearItemSources:Reset(); TryOnPlan(); Window:Refresh() end)
+    frame:SetScript("OnShow", function()
+        ns.GearItemSources:Reset()
+        ns.GearQuestChain:Reset()
+        TryOnPlan()
+        Window:Refresh()
+    end)
     frame:SetScript("OnHide", function() Select(nil); SetStatus("") end)
     tinsert(UISpecialFrames, "WowUtilitiesGearWindow") -- ESC fecha
     RestorePosition()

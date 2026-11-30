@@ -162,10 +162,41 @@ local FORMAT = {
     looted = function(e) return With(string.format(L["Looted from %s"], e.who), e.place) end,
 }
 
+local function StepName(step)
+    return (step.name or ("#" .. tostring(step.id))) .. (step.needsDungeon and L[" (dungeon)"] or "")
+end
+
+--- Resumo da chain: "Chain: 1 de 3 feitos — próximo: X (quem entrega)".
+local function ChainSummary(status)
+    if not status.nextIndex then return "   " .. string.format(L["Chain complete (%d steps)"], status.total) end
+    local nextStep = status.steps[status.nextIndex]
+    local text = string.format(L["Chain: %d of %d done — next: %s"], status.done, status.total, StepName(nextStep))
+    return "   " .. With(text, nextStep.giver)
+end
+
+--- Chain inteira numa linha: feitos em verde com a marca, o próximo em dourado.
+local function ChainFull(status)
+    local parts = {}
+    for i, step in ipairs(status.steps) do
+        local text = i .. ". " .. StepName(step)
+        if step.done then
+            text = DONE_ICON .. "|cff40d040" .. text .. "|r"
+        elseif i == status.nextIndex then
+            text = "|cffffd100" .. text .. "|r"
+        else
+            text = "|cffb0b0b0" .. text .. "|r"
+        end
+        parts[#parts + 1] = text
+    end
+    return "   " .. L["Chain:"] .. " " .. table.concat(parts, "  ")
+end
+
 --- Linhas de texto da origem (vazia se nenhuma fonte souber).
-function Sources:Lines(id)
+--- opts.fullChain = chain inteira em vez do resumo (detalhes do espaço selecionado).
+function Sources:Lines(id, opts)
     local lines = {}
     local list = self:Lookup(id)
+    local showChains = ns.Config:Get("gear.showChains") == true
     for i, entry in ipairs(list) do
         if i > MAX_LINES then
             lines[#lines + 1] = string.format(L["... and %d more."], #list - MAX_LINES)
@@ -174,6 +205,12 @@ function Sources:Lines(id)
         local format = FORMAT[entry.kind]
         local ok, text = pcall(format or tostring, entry)
         if ok and type(text) == "string" then lines[#lines + 1] = text end
+        if showChains and entry.kind == "quest" then
+            local okChain, status = pcall(ns.GearQuestChain.Status, ns.GearQuestChain, entry.questID, entry.questName)
+            if okChain and status then
+                lines[#lines + 1] = (opts and opts.fullChain) and ChainFull(status) or ChainSummary(status)
+            end
+        end
     end
     return lines
 end

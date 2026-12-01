@@ -1841,12 +1841,12 @@ test("items: id do encantamento no link", function()
     eq(ns.EnchantInfo:Id("lixo"), nil, "link invalido")
 end)
 
-test("items: ombro nao conta como sem encantamento (o Forever nao tem), mas encantado aparece", function()
+test("items: ombro conta na checagem de encantamento", function()
     check(ns.EnchantInfo:Enchantable(1, H.link(1003)), "elmo conta")
-    check(not ns.EnchantInfo:Enchantable(3, H.link(1003)), "ombro nao conta")
+    check(ns.EnchantInfo:Enchantable(3, H.link(1003)), "ombro conta")
     local old = H.inv[3]
     H.inv[3] = { id = 1003 }
-    eq(ns.EnchantInfo:Status(3), nil, "ombro sem encantamento: nada")
+    eq(ns.EnchantInfo:Status(3), "missing", "ombro sem encantamento: avisa")
     H.inv[3] = { id = 1003, enchant = 1888 }
     eq(ns.EnchantInfo:Status(3), "enchanted", "ombro encantado aparece")
     H.inv[3] = old

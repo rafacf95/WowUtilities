@@ -19,9 +19,10 @@ local ENCHANTING_SKILL_LINE = 333 -- independe do idioma
 local SCAN_NAME = "WowUtilitiesEnchantInfoScan"
 local CACHE_LIMIT = 200
 
--- Slots que aceitam encantamento sempre (pescoço também no Forever)
+-- Slots que aceitam encantamento sempre (pescoço também no Forever). Ombro (3) fica de fora:
+-- o Forever ainda não tem encantamento de ombro (um ombro encantado continua aparecendo)
 local ENCHANTABLE = {
-    [1] = true, [2] = true, [3] = true, [5] = true, [7] = true, [8] = true,
+    [1] = true, [2] = true, [5] = true, [7] = true, [8] = true,
     [9] = true, [10] = true, [15] = true,
 }
 local RING_SLOTS = { [11] = true, [12] = true }

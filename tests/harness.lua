@@ -1841,6 +1841,17 @@ test("items: id do encantamento no link", function()
     eq(ns.EnchantInfo:Id("lixo"), nil, "link invalido")
 end)
 
+test("items: ombro nao conta como sem encantamento (o Forever nao tem), mas encantado aparece", function()
+    check(ns.EnchantInfo:Enchantable(1, H.link(1003)), "elmo conta")
+    check(not ns.EnchantInfo:Enchantable(3, H.link(1003)), "ombro nao conta")
+    local old = H.inv[3]
+    H.inv[3] = { id = 1003 }
+    eq(ns.EnchantInfo:Status(3), nil, "ombro sem encantamento: nada")
+    H.inv[3] = { id = 1003, enchant = 1888 }
+    eq(ns.EnchantInfo:Status(3), "enchanted", "ombro encantado aparece")
+    H.inv[3] = old
+end)
+
 -- ----- Coleção de aparências -----
 test("wardrobe: filtro de armadura na janela de colecao", function()
     local items = CreateFrame("Frame", nil, UIParent)

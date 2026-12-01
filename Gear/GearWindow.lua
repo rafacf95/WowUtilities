@@ -555,8 +555,13 @@ end
 -- Onde o conteúdo aparece: aba da janela de personagem ou janela própria
 -- ----------------------------------------------------------------
 
+--- A aba só é usada com a janela de personagem já aberta: abrir a janela a partir do
+--- addon (/bis, /wu gear) contamina o código dela (erro de valor secreto, ver GearTab).
+--- Fechada, o planejador abre na janela própria.
 local function UseTab()
+    local character = rawget(_G, "CharacterFrame")
     return ns.Config:Get("gear.characterButton") == true and ns.GearTab:Install() and ns.GearTab:Host() ~= nil
+        and type(character) == "table" and character:IsShown()
 end
 
 local function Attach(parent)

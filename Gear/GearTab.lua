@@ -5,9 +5,14 @@
 --  moldura de selecionada e brilho), abaixo da última aba visível, e um
 --  espaço que cobre a janela (abaixo da borda) onde o conteúdo do
 --  planejador é mostrado. Ver /wu debug charframe.
---  Troca de abas: ao abrir, esconde o painel ativo (activeSubframe) e
---  desmarca as outras abas; ganchos em ShowSubFrame/OnModeTabClicked e no
---  OnHide da janela fecham o planejador e devolvem o painel certo.
+--  Troca de abas: ao abrir, o painel ativo (activeSubframe) e as peças da
+--  aba de personagem ficam transparentes (SetAlpha) e as outras abas são
+--  desmarcadas; ganchos em ShowSubFrame/OnModeTabClicked e no OnHide da
+--  janela fecham o planejador e devolvem a opacidade.
+--  Taint: o addon NUNCA abre a janela de personagem nem chama Show/Hide nos
+--  painéis da Blizzard (rodaria os scripts deles em contexto contaminado, e
+--  eles comparam valores secretos: erro "attempt to compare a secret number
+--  value (execution tainted by 'WowUtilities')", visto no jogo com /bis).
 --  Não altera CHARACTERFRAME_SUBFRAMES nem funções da janela (só ganchos).
 -- ============================================================
 
@@ -29,7 +34,7 @@ local PAPERDOLL_ONLY = { "CharacterStatsPaneScrollBox", "CharacterStatsPanePetSc
     "PaperDollSidebarTabs", "CharacterFrameRightPaneToggleButton" }
 
 local host, tab, open, previous
-local hiddenByUs = {} -- peças que escondemos ao abrir (voltam ao voltar para a aba de personagem)
+local faded = {} -- [frame] = { alpha, mouse }: o que ficou transparente ao abrir (volta ao fechar)
 
 local function CharacterFrame() return rawget(_G, "CharacterFrame") end
 
@@ -88,47 +93,54 @@ local function TabOf(frameName)
     end
 end
 
---- Fecha o planejador. restore = mostrar de volta o painel que estava aberto;
---- target = painel que vai aparecer agora (as peças da aba de personagem só voltam para ela).
-function Tab:Close(restore, target)
+--- Deixa um frame da Blizzard transparente (sem Hide: não roda os scripts dele).
+--- noMouse = também deixa de receber cliques (para o que fica acima do planejador).
+local function Fade(frame, noMouse)
+    if type(frame) ~= "table" or faded[frame] or type(frame.SetAlpha) ~= "function" then return end
+    local entry = { alpha = ns.SafeCall(frame.GetAlpha, frame) or 1 }
+    if noMouse and type(frame.EnableMouse) == "function" then
+        entry.mouse = ns.SafeCall(frame.IsMouseEnabled, frame)
+        pcall(frame.EnableMouse, frame, false)
+    end
+    pcall(frame.SetAlpha, frame, 0)
+    faded[frame] = entry
+end
+
+local function Unfade()
+    for frame, entry in pairs(faded) do
+        pcall(frame.SetAlpha, frame, entry.alpha)
+        if entry.mouse ~= nil then pcall(frame.EnableMouse, frame, entry.mouse) end
+    end
+    wipe(faded)
+end
+
+--- Fecha o planejador. restore = marcar de novo a aba do painel que estava aberto.
+function Tab:Close(restore)
     if not open then return end
     open = false
     host:Hide()
     tab.SelectedTexture:Hide()
-    target = target or (restore and previous) or nil
-    if target == "PaperDollFrame" then
-        for frame in pairs(hiddenByUs) do frame:Show() end
-    end
-    wipe(hiddenByUs)
-    if restore and previous then
-        local frame = rawget(_G, previous)
-        if type(frame) == "table" then frame:Show() end
-        SetChecked(TabOf(previous), true)
-    end
+    Unfade()
+    if restore and previous then SetChecked(TabOf(previous), true) end
     ns.Bus:Fire("GEAR_TAB_CLOSED")
 end
 
---- Abre o planejador na janela de personagem (abre a janela se preciso).
+--- Abre o planejador na janela de personagem, que já precisa estar aberta
+--- (abri-la daqui contaminaria o código dela; ver o cabeçalho).
 function Tab:Open()
     if not host then return false end
     local frame = CharacterFrame()
-    if not frame:IsShown() then
-        local toggle = rawget(_G, "ToggleCharacter")
-        if type(toggle) == "function" then pcall(toggle, "PaperDollFrame") else frame:Show() end
-    end
+    if not frame:IsShown() then return false end
     if open then return true end
     previous = rawget(frame, "activeSubframe")
-    local active = type(previous) == "string" and rawget(_G, previous) or nil
-    if type(active) == "table" then active:Hide() end
-    for _, other in ipairs(ModeTabs().Tabs) do SetChecked(other, false) end
-    wipe(hiddenByUs)
+    Fade(type(previous) == "string" and rawget(_G, previous) or nil)
     for _, name in ipairs(PAPERDOLL_ONLY) do
         local piece = rawget(_G, name)
         if type(piece) == "table" and type(piece.IsShown) == "function" and piece:IsShown() then
-            piece:Hide()
-            hiddenByUs[piece] = true
+            Fade(piece, name == "CharacterFrameRightPaneToggleButton") -- o botão fica acima do planejador
         end
     end
+    for _, other in ipairs(ModeTabs().Tabs) do SetChecked(other, false) end
     open = true
     tab.SelectedTexture:Show()
     host:Show()
@@ -190,13 +202,11 @@ local function BuildTab()
     Anchor()
 end
 
---- Outra aba foi pedida: fecha o planejador e garante que o painel pedido apareça
---- (a janela pode ignorar o pedido quando o painel já é o "ativo").
+--- Outra aba foi pedida: fecha o planejador (a janela mostra o painel pedido com o
+--- código dela; o painel que estava por baixo só volta a ficar opaco).
 local function OnOtherTab(frameName)
     if not open then return end
-    Tab:Close(false, frameName)
-    local frame = type(frameName) == "string" and rawget(_G, frameName) or nil
-    if type(frame) == "table" then frame:Show() end
+    Tab:Close(false)
     SetChecked(TabOf(frameName), true)
 end
 

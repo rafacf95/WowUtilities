@@ -819,6 +819,7 @@ CharacterModelScene:SetFrameLevel(50)
 ReputationFrame = CreateFrame("Frame", "ReputationFrame", CharacterFrame)
 ReputationFrame:Hide()
 CharacterFrameRightPaneToggleButton = CreateFrame("Button", "CharacterFrameRightPaneToggleButton", CharacterFrame)
+CharacterFrameRightPaneToggleButton:EnableMouse(true)
 CharacterStatsPaneScrollBox = CreateFrame("Frame", "CharacterStatsPaneScrollBox", CharacterFrame)
 PaperDollSidebarTabs = CreateFrame("Frame", "PaperDollSidebarTabs", CharacterFrame)
 do
@@ -2385,6 +2386,16 @@ test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar
     ResetGear()
     CharacterFrame:Show()
     CharacterFrame:ShowSubFrame("PaperDollFrame")
+    -- Nenhum Show/Hide do addon nos paineis da Blizzard nem abrir a janela (taint)
+    local blizzardCalls = {}
+    for _, frame in ipairs({ PaperDollFrame, ReputationFrame, CharacterStatsPaneScrollBox, PaperDollSidebarTabs,
+                             CharacterFrameRightPaneToggleButton }) do
+        local show, hide = frame.Show, frame.Hide
+        rawset(frame, "Show", function(self, ...) blizzardCalls[#blizzardCalls + 1] = "Show"; return show(self, ...) end)
+        rawset(frame, "Hide", function(self, ...) blizzardCalls[#blizzardCalls + 1] = "Hide"; return hide(self, ...) end)
+    end
+    local toggled = 0
+    set("ToggleCharacter", function() toggled = toggled + 1 end)
     local tab = ns.GearTab:Button()
     check(tab, "aba criada")
     eq(tab:GetParent(), CharacterFrameModeTabs, "junto das abas laterais")
@@ -2393,19 +2404,20 @@ test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar
     eq(relPoint, "BOTTOMLEFT", "ancora embaixo")
     eq(y, -2, "mesmo espaco das outras")
     check(tab:IsShown(), "aba visivel")
-    -- Abrir pela aba: esconde o painel ativo e desmarca as outras abas
+    -- Abrir pela aba: painel ativo e pecas da aba de personagem ficam transparentes
     H.script(tab, "OnClick")
     check(ns.GearTab:IsOpen(), "planejador aberto")
     check(GearWindow:IsShown(), "conteudo visivel")
     eq(GearWindow:Parts().frame:GetParent(), ns.GearTab:Host(), "conteudo dentro da janela de personagem")
     check(ns.GearTab:Host():GetFrameLevel() < CharacterFrame.PortraitContainer:GetFrameLevel(), "abaixo do retrato da classe")
     check(ns.GearTab:Host():GetFrameLevel() > CharacterModelScene:GetFrameLevel(), "acima dos paineis")
-    check(not PaperDollFrame:IsShown(), "painel de personagem escondido")
+    eq(PaperDollFrame:GetAlpha(), 0, "painel de personagem transparente")
+    eq(CharacterStatsPaneScrollBox:GetAlpha(), 0, "lista de atributos transparente")
+    eq(PaperDollSidebarTabs:GetAlpha(), 0, "icones do painel direito transparentes")
+    eq(CharacterFrameRightPaneToggleButton:GetAlpha(), 0, "botao de recolher transparente")
+    check(not CharacterFrameRightPaneToggleButton:IsMouseEnabled(), "botao de recolher sem clique")
     check(not CharacterFrameModeTab1:IsChecked(), "outras abas desmarcadas")
     check(tab.SelectedTexture:IsShown(), "nossa aba marcada")
-    check(not CharacterFrameRightPaneToggleButton:IsShown(), "botao de recolher escondido")
-    check(not CharacterStatsPaneScrollBox:IsShown(), "lista de atributos da aba de personagem escondida")
-    check(not PaperDollSidebarTabs:IsShown(), "icones do painel direito escondidos")
     -- Disposicao como na aba de personagem: 43 px entre espacos; pulsos na 8a posicao
     local function Y(slotID) return select(5, GearWindow:Parts().buttons[slotID]:GetPoint(1)) end
     eq(Y(1), -48, "cabeca no topo")
@@ -2413,40 +2425,47 @@ test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar
     eq(Y(9), -48 - 7 * 43, "pulsos na mesma altura da aba de personagem")
     eq(Y(14), Y(9), "berloque 2 alinhado com os pulsos")
     check(Y(16) < Y(9) - 38, "armas abaixo das colunas")
-    -- Outra aba: fecha o planejador e mostra o painel pedido
+    eq(#blizzardCalls, 0, "abrir nao chama Show/Hide nos paineis da Blizzard")
+    -- Outra aba: a janela troca o painel; o planejador fecha e devolve a opacidade
     CharacterFrame:OnModeTabClicked(CharacterFrameModeTab2)
     check(not ns.GearTab:IsOpen(), "fechou ao trocar de aba")
     check(not GearWindow:IsShown(), "conteudo escondido")
     check(ReputationFrame:IsShown(), "reputacao aberta")
+    check(CharacterFrameModeTab2:IsChecked(), "aba de reputacao marcada")
     check(not tab.SelectedTexture:IsShown(), "nossa aba desmarcada")
-    check(not CharacterStatsPaneScrollBox:IsShown(), "atributos continuam fora em outra aba")
-    -- Voltar para a aba ativa antes (personagem) mesmo sendo o painel "ativo"
-    H.script(tab, "OnClick")
-    CharacterFrame:ShowSubFrame("ReputationFrame")
-    check(ReputationFrame:IsShown() and not GearWindow:IsShown(), "troca pelo ShowSubFrame")
-    -- Fechar a janela de personagem devolve o painel anterior
+    eq(PaperDollFrame:GetAlpha(), 1, "opacidade devolvida")
+    check(CharacterFrameRightPaneToggleButton:IsMouseEnabled(), "clique do botao devolvido")
+    -- Voltar para o painel que estava "ativo" por baixo: so a opacidade volta
     CharacterFrame:ShowSubFrame("PaperDollFrame")
+    H.script(tab, "OnClick")
+    CharacterFrame:OnModeTabClicked(CharacterFrameModeTab1)
+    check(PaperDollFrame:IsShown() and PaperDollFrame:GetAlpha() == 1, "personagem de volta, opaco")
+    -- Fechar a janela de personagem fecha o planejador
     H.script(tab, "OnClick")
     CharacterFrame:Hide()
     check(not ns.GearTab:IsOpen(), "fechou com a janela")
-    check(PaperDollFrame:IsShown(), "painel de personagem devolvido")
+    eq(PaperDollFrame:GetAlpha(), 1, "personagem opaco ao reabrir")
     check(CharacterFrameModeTab1:IsChecked(), "aba de personagem marcada de novo")
-    check(CharacterStatsPaneScrollBox:IsShown(), "atributos de volta na aba de personagem")
-    check(PaperDollSidebarTabs:IsShown(), "icones de volta na aba de personagem")
-    check(CharacterFrameRightPaneToggleButton:IsShown(), "botao de recolher de volta")
-    -- /wu gear abre a janela de personagem ja na aba
+    -- /wu gear e /bis: com a janela aberta, alternam a aba; fechada, abrem a janela propria
+    -- (o addon nunca abre a janela de personagem)
     SlashCmdList.WOWUTILITIES("gear")
-    check(CharacterFrame:IsShown(), "/wu gear abriu a janela de personagem")
-    check(ns.GearTab:IsOpen(), "/wu gear abriu a aba")
+    eq(toggled, 0, "nao abriu a janela de personagem")
+    check(not ns.GearTab:IsOpen(), "sem a janela de personagem, sem a aba")
+    check(GearWindow:Parts().window:IsShown(), "abriu a janela propria")
     SlashCmdList.WOWUTILITIES("gear")
-    check(not ns.GearTab:IsOpen(), "/wu gear de novo fecha")
-    check(PaperDollFrame:IsShown(), "e volta ao personagem")
-    -- /bis faz o mesmo que /wu gear
+    check(not GearWindow:IsShown(), "/wu gear de novo fecha")
     eq(SLASH_WOWUTILITIESBIS1, "/bis", "comando /bis registrado")
+    CharacterFrame:Show()
     SlashCmdList.WOWUTILITIESBIS("")
-    check(ns.GearTab:IsOpen(), "/bis abre a aba")
+    check(ns.GearTab:IsOpen(), "/bis com a janela aberta abre a aba")
+    check(not GearWindow:Parts().window:IsShown(), "janela propria fechada")
     SlashCmdList.WOWUTILITIESBIS("")
     check(not ns.GearTab:IsOpen(), "/bis de novo fecha")
+    eq(toggled, 0, "em nenhum momento abriu a janela de personagem")
+    for _, frame in ipairs({ PaperDollFrame, ReputationFrame, CharacterStatsPaneScrollBox, PaperDollSidebarTabs,
+                             CharacterFrameRightPaneToggleButton }) do
+        rawset(frame, "Show", nil); rawset(frame, "Hide", nil)
+    end
 end)
 
 test("gear: opcoes da aba e do planejador (sem aba abre em janela propria)", function()

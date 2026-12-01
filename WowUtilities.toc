@@ -104,3 +104,4 @@ DebugPower.lua
 DebugBank.lua
 DebugSwing.lua
 DebugGear.lua
+DebugCharFrame.lua

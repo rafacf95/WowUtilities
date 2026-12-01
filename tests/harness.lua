@@ -2925,13 +2925,32 @@ test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o bon
     ns.DebugGear:SetProbes("")
 end)
 
+test("debug: /wu debug charframe descreve abas e paineis da janela de personagem", function()
+    local tab = CreateFrame("Button", "CharacterFrameTab1", CharacterFrame)
+    set("CharacterFrameTab1", tab)
+    tab:SetPoint("TOPLEFT", CharacterFrame, "TOPRIGHT", 2, -40)
+    local modeTab = CreateFrame("Frame", "CharacterFrameModeTab1", CharacterFrame)
+    set("CharacterFrameModeTab1", modeTab)
+    modeTab:SetScript("OnMouseUp", function() end)
+    modeTab.Icon = modeTab:CreateTexture(nil, "ARTWORK")
+    local text = table.concat(ns.DebugCharFrame:Report(), "\n")
+    has(text, "CharacterFrame: Frame", "janela descrita")
+    has(text, "Tab1: Button", "aba listada")
+    has(text, "TOPLEFT>CharacterFrame.TOPRIGHT(2,-40)", "ancora da aba")
+    has(text, "PaperDollFrame", "painel de personagem")
+    has(text, "ToggleCharacter", "funcoes de troca")
+    has(text, "ModeTab1 scripts: OnMouseDown=no, OnMouseUp=yes", "scripts da aba lateral")
+    has(text, "ModeTab1 data: Icon=Texture", "campos da aba lateral")
+    check(not text:find("section error", 1, true), "secoes sem erro")
+end)
+
 test("addon: nenhum frame ouve COMBAT_LOG_EVENT_UNFILTERED (acao protegida no Forever)", function()
     for _, frame in ipairs(H.eventFrames) do
         check(not S(frame).events.COMBAT_LOG_EVENT_UNFILTERED, "frame registrou o log de combate")
     end
 end)
 
-for _, sub in ipairs({ "player", "bags", "character", "enchants", "editmode", "anchors", "trinkets", "wardrobe", "ui", "inspect", "power", "bank", "swing", "gear" }) do
+for _, sub in ipairs({ "player", "bags", "character", "enchants", "editmode", "anchors", "trinkets", "wardrobe", "ui", "inspect", "power", "bank", "swing", "gear", "charframe" }) do
     test("debug: /wu debug " .. sub .. " gera o relatorio sem falhar", function()
         SlashCmdList.WOWUTILITIES("debug " .. sub)
         local edit = H.find(function(o) return S(o).kind == "EditBox" and S(o).parent == WowUtilitiesTextWindowScroll end)

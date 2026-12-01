@@ -28,16 +28,8 @@ local WHERE_TEXT = {
     bank = L["In your bank"],
 }
 
---- Linhas "Onde conseguir" e a nota do jogador numa tooltip.
-function SlotButton.AddSources(tooltip, itemID, note)
-    local lines = ns.GearItemSources:Lines(itemID)
-    tooltip:AddLine(" ")
-    tooltip:AddLine(L["Where to get it:"], 1, 0.82, 0)
-    if #lines == 0 then
-        tooltip:AddLine(L["Unknown source."], 0.6, 0.6, 0.6)
-    else
-        for _, line in ipairs(lines) do tooltip:AddLine(line, 1, 1, 1, true) end
-    end
+--- Nota do jogador na tooltip (a origem do item fica só na coluna da direita do planejador).
+function SlotButton.AddNote(tooltip, note)
     if type(note) == "string" and note ~= "" then
         tooltip:AddLine(string.format(L["Note: %s"], note), 0.6, 0.85, 1, true)
     end
@@ -63,7 +55,8 @@ local function ShowTooltip(button)
                 GameTooltip:AddLine(L["Open your bank once to include it."], 0.6, 0.6, 0.6)
             end
         end
-        SlotButton.AddSources(GameTooltip, info.id, button.note)
+        SlotButton.AddNote(GameTooltip, button.note)
+        GameTooltip:AddLine(L["Select the slot to see where to get it."], 0.6, 0.6, 0.6)
         GameTooltip:AddLine(L["Right-click for options."], 0.6, 0.6, 0.6)
     else
         GameTooltip:AddLine(button.slot.label, 1, 1, 1)

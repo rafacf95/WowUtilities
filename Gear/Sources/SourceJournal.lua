@@ -10,9 +10,14 @@
 --  Monta um índice itemID -> origens na primeira consulta.
 --  Contrato das fontes: :Available(), :Lookup(itemID) -> lista de
 --  { kind, place, who, npcIDs, mobs, questID, questName, giver, faction, classOnly }.
+--  Boss e trash guardam também bossIndex e bossRef (a entrada do diário), para o
+--  cartão do planejador: retrato (NS.SetBossPortrait), nível (NS.BOSS_LEVELS),
+--  RARE (boss.rare/rareLabel) e abrir o diário (NS.ToggleJournal + NS.OpenBossPage).
+--  Funções lidas do código do addon (Core/Journal.lua, Systems/ItemSource.lua).
 -- ============================================================
 
 local _, ns = ...
+local L = ns.L
 
 local Source = { key = "journal" }
 ns.GearSourceJournal = Source
@@ -39,16 +44,17 @@ local function IsTrash(boss)
 end
 
 local function IndexBosses(page, bosses)
-    for _, boss in ipairs(bosses) do
+    for index, boss in ipairs(bosses) do
         if type(boss) == "table" and type(boss.loot) == "table" then
             local trash = IsTrash(boss)
             for _, loot in ipairs(boss.loot) do
                 if type(loot) == "table" then
                     if trash then
-                        Add(loot[1], { kind = "trash", place = page,
+                        Add(loot[1], { kind = "trash", place = page, bossIndex = index, bossRef = boss,
                             mobs = type(loot[5]) == "string" and loot[5] or nil })
                     else
-                        Add(loot[1], { kind = "boss", place = page, who = boss.name, npcIDs = { boss.npcID } })
+                        Add(loot[1], { kind = "boss", place = page, who = boss.name, npcIDs = { boss.npcID },
+                            bossIndex = index, bossRef = boss })
                     end
                 end
             end
@@ -101,3 +107,52 @@ end
 
 --- Esquece o índice (os dados do addon mudaram ou para os testes).
 function Source:Reset() index = nil end
+
+-- ----------------------------------------------------------------
+-- Cartão do boss (planejador)
+-- ----------------------------------------------------------------
+
+--- Nível e lugar da página ("58-60", "Western Plaguelands").
+function Source:PageInfo(page)
+    local t = NS()
+    local data = t and t.DB[page]
+    if type(data) ~= "table" then return nil end
+    return data.level, data.location
+end
+
+--- Nível do boss (texto do diário, ex.: 58).
+function Source:BossLevel(page, boss)
+    local t = NS()
+    local levels = t and type(t.BOSS_LEVELS) == "table" and t.BOSS_LEVELS[(boss and boss.fdjDungeon) or page]
+    return type(levels) == "table" and type(boss) == "table" and levels[boss.name] or nil
+end
+
+--- Rótulo RARE do boss (nil se não for raro).
+function Source:RareLabel(boss)
+    if type(boss) ~= "table" or boss.rare ~= true then return nil end
+    local t = NS()
+    if boss.rareLabel and t and type(t.RareLabelText) == "function" then
+        local ok, text = pcall(t.RareLabelText, boss.rareLabel)
+        if ok and type(text) == "string" then return text end
+    end
+    return boss.rareLabel or L["RARE"]
+end
+
+--- Põe o retrato do boss (ou o ícone de trash) na textura, como na lista do diário.
+function Source:SetPortrait(texture, page, boss)
+    local t = NS()
+    if not t or type(t.SetBossPortrait) ~= "function" then return false end
+    local ok, shown = pcall(t.SetBossPortrait, texture, page, boss)
+    return ok and shown == true
+end
+
+--- Abre o diário na página e no boss (ou no trash) indicados.
+function Source:Open(page, bossIndex)
+    local t = NS()
+    if not t or type(t.OpenBossPage) ~= "function" then return false end
+    local journal = rawget(_G, "ForeverDungeonJournalFrame")
+    if type(journal) == "table" and not journal:IsShown() and type(t.ToggleJournal) == "function" then
+        pcall(t.ToggleJournal)
+    end
+    return (pcall(t.OpenBossPage, page, bossIndex))
+end

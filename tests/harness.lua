@@ -324,7 +324,12 @@ function FontString:SetNonSpaceWrap() end
 function FontString:SetMaxLines() end
 function FontString:SetShadowOffset() end
 function FontString:GetStringWidth() return #(S(self).text or "") * 6 end
-function FontString:GetStringHeight() return 12 end
+function FontString:GetStringHeight()
+    -- Simula a quebra de linha: ~7 px por letra, 14 px por linha (largura definida antes de medir)
+    local width, text = S(self).width, tostring(S(self).text or "")
+    if not width or width <= 0 then return 14 end
+    return math.max(1, math.ceil(#text * 7 / width)) * 14
+end
 
 -- ----- Frame -----
 local Frame = Class("Frame", "Region")
@@ -837,6 +842,9 @@ do
     end
     container.Tabs[1]:SetChecked(true)
     CharacterFrame.ModeTabs = container
+    CharacterFrame.TitleContainer = CreateFrame("Frame", nil, CharacterFrame)
+    CharacterFrame.TitleContainer.TitleText = CharacterFrame.TitleContainer:CreateFontString(nil, "OVERLAY")
+    CharacterFrame.TitleContainer.TitleText:SetText("Tester")
     CharacterFrame.PortraitContainer = CreateFrame("Frame", nil, CharacterFrame)
     CharacterFrame.PortraitContainer:SetFrameLevel(400)
     CharacterFrame.activeSubframe = "PaperDollFrame"
@@ -850,6 +858,8 @@ do
         for _, piece in ipairs({ CharacterStatsPaneScrollBox, PaperDollSidebarTabs, CharacterFrameRightPaneToggleButton }) do
             if name == "PaperDollFrame" then piece:Show() else piece:Hide() end
         end
+        -- Como o jogo: o titulo muda para o do painel
+        if self.TitleContainer then self.TitleContainer.TitleText:SetText(name == "PaperDollFrame" and "Tester" or name) end
         self.activeSubframe = name
     end
     function CharacterFrame:OnModeTabClicked(tab) self:ShowSubFrame(tab.frameName) end
@@ -2418,6 +2428,7 @@ test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar
     check(not CharacterFrameRightPaneToggleButton:IsMouseEnabled(), "botao de recolher sem clique")
     check(not CharacterFrameModeTab1:IsChecked(), "outras abas desmarcadas")
     check(tab.SelectedTexture:IsShown(), "nossa aba marcada")
+    eq(CharacterFrame.TitleContainer.TitleText:GetText(), L["Gear planner"], "titulo do planejador")
     -- Disposicao como na aba de personagem: 43 px entre espacos; pulsos na 8a posicao
     local function Y(slotID) return select(5, GearWindow:Parts().buttons[slotID]:GetPoint(1)) end
     eq(Y(1), -48, "cabeca no topo")
@@ -2432,6 +2443,7 @@ test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar
     check(not GearWindow:IsShown(), "conteudo escondido")
     check(ReputationFrame:IsShown(), "reputacao aberta")
     check(CharacterFrameModeTab2:IsChecked(), "aba de reputacao marcada")
+    eq(CharacterFrame.TitleContainer.TitleText:GetText(), "ReputationFrame", "titulo da reputacao mantido")
     check(not tab.SelectedTexture:IsShown(), "nossa aba desmarcada")
     eq(PaperDollFrame:GetAlpha(), 1, "opacidade devolvida")
     check(CharacterFrameRightPaneToggleButton:IsMouseEnabled(), "clique do botao devolvido")
@@ -2445,6 +2457,7 @@ test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar
     CharacterFrame:Hide()
     check(not ns.GearTab:IsOpen(), "fechou com a janela")
     eq(PaperDollFrame:GetAlpha(), 1, "personagem opaco ao reabrir")
+    eq(CharacterFrame.TitleContainer.TitleText:GetText(), "Tester", "titulo devolvido")
     check(CharacterFrameModeTab1:IsChecked(), "aba de personagem marcada de novo")
     -- /wu gear e /bis: com a janela aberta, alternam a aba; fechada, abrem a janela propria
     -- (o addon nunca abre a janela de personagem)
@@ -2689,37 +2702,87 @@ test("gear: chain pelo Questie quando o diario nao tem a quest", function()
     Sources:Reset()
 end)
 
-test("gear: origem e nota na tooltip do espaco e na janela", function()
+test("gear: origem so na coluna da direita: dungeon em destaque e cartoes dos bosses", function()
     ns.db.gearPlans = nil
     FakeDataAddons()
+    -- Diario: nivel/lugar da dungeon, nivel e RARE do boss, retrato e abrir no boss
+    local journalNS = rawget(_G, "ForeverDungeonJournal_NS")
+    journalNS.DB.Scholomance.level, journalNS.DB.Scholomance.location = "58-60", "Western Plaguelands"
+    journalNS.DB.Scholomance.bosses[1].rare = true
+    journalNS.BOSS_LEVELS = { Scholomance = { ["Darkmaster Gandling"] = 61 } }
+    function journalNS.SetBossPortrait(texture, page, boss)
+        texture:SetTexture(boss.trash and "trash-icon" or ("portrait:" .. boss.name))
+        return true
+    end
+    local opened
+    function journalNS.OpenBossPage(page, index) opened = { page = page, index = index } end
+    local journal = CreateFrame("Frame", "ForeverDungeonJournalFrame", UIParent)
+    set("ForeverDungeonJournalFrame", journal)
+    journal:Hide()
+    function journalNS.ToggleJournal() journal:Show() end
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+
     GearWindow:Show()
     GearWindow:AddItem("1001")
+    GearWindow:AddItem("1004")
     H.advance(0.2) -- redesenho agrupado
     local parts = GearWindow:Parts()
+    -- Tooltip do espaco: sem a origem
     H.script(parts.buttons[1], "OnEnter")
     local lines = table.concat(S(GameTooltip).lines, "\n")
-    has(lines, L["Where to get it:"], "titulo da origem")
-    has(lines, "Darkmaster Gandling", "boss na tooltip")
-    -- Nota pelo popup
-    GearWindow:EditNote(1)
+    check(not lines:find("Darkmaster Gandling", 1, true), "origem fora da tooltip")
+    has(lines, L["Select the slot to see where to get it."], "dica de selecionar")
+    -- Selecionado: dungeon em destaque, cartao do boss com retrato, nivel e RARE
+    H.script(parts.buttons[1], "OnClick", "LeftButton")
+    local View = ns.GearSourceView
+    local header = View:Headers()[1]
+    eq(header.name:GetText(), "Scholomance", "dungeon em destaque")
+    -- O titulo e medido depois de receber a largura (texto que quebra em 2 linhas nao fica por baixo)
+    local _, _, _, _, titleY = header.name:GetPoint(1)
+    check(titleY <= -(28 + 8), "dungeon abaixo do titulo de duas linhas")
+    eq(header.info:GetText(), "LV 58-60  ·  Western Plaguelands", "nivel e lugar da dungeon")
+    local rows = View:Rows()
+    eq(#rows, 3, "Gandling e os dois guardas da outra dungeon")
+    eq(View:Headers()[2].name:GetText(), "Upper Blackrock Spire", "segunda dungeon em destaque")
+    eq(rows[1].name:GetText(), "Darkmaster Gandling", "nome do boss")
+    eq(rows[1].level:GetText(), "61", "nivel do boss")
+    eq(rows[1].rare:GetText(), L["RARE"], "boss raro")
+    eq(rows[1].portrait:GetTexture(), "portrait:Darkmaster Gandling", "retrato do diario")
+    -- Clicar abre o diario no boss
+    H.script(rows[1], "OnClick")
+    check(journal:IsShown(), "diario aberto")
+    eq(opened and opened.page, "Scholomance", "na dungeon")
+    eq(opened and opened.index, 1, "no boss")
+    -- Trash: cartao com o icone de trash e os mobs
+    GearWindow:AddItem("1003")
+    H.advance(0.2)
+    H.script(parts.buttons[5], "OnClick", "LeftButton")
+    rows = View:Rows()
+    eq(rows[1].name:GetText(), L["Trash"], "cartao de trash")
+    eq(rows[1].portrait:GetTexture(), "trash-icon", "icone de trash")
+    H.script(rows[1], "OnClick")
+    eq(opened.index, 2, "abre no trash")
+    -- Quest: texto embaixo (sem cartao)
+    H.script(parts.buttons[13], "OnClick", "LeftButton")
+    eq(#View:Rows(), 0, "quest nao vira cartao")
+    has(View:Text(), "For The Horde!", "quest em texto")
+    -- Nota pelo popup: aparece na tooltip e na coluna
+    GearWindow:EditNote(13)
     H.popup.editBox:SetText("  Ask the guild  ")
     StaticPopupDialogs[H.popup.which].OnAccept(H.popup, H.popup.data)
-    eq(GearPlan:Get(1).note, "Ask the guild", "nota guardada")
+    eq(GearPlan:Get(13).note, "Ask the guild", "nota guardada")
     H.advance(0.2)
-    H.script(parts.buttons[1], "OnEnter")
+    has(View:Text(), "Ask the guild", "nota na coluna")
+    H.script(parts.buttons[13], "OnEnter")
     has(table.concat(S(GameTooltip).lines, "\n"), string.format(L["Note: %s"], "Ask the guild"), "nota na tooltip")
-    -- Espaco selecionado mostra a origem por extenso
-    H.script(parts.buttons[1], "OnClick", "LeftButton")
-    has(parts.details:GetText(), "Darkmaster Gandling", "origem nos detalhes")
-    has(parts.details:GetText(), "Ask the guild", "nota nos detalhes")
-    -- Nota vazia apaga
-    GearPlan:SetNote(1, "   ")
-    eq(GearPlan:Get(1).note, nil, "nota apagada")
+    GearPlan:SetNote(13, "   ")
+    eq(GearPlan:Get(13).note, nil, "nota apagada")
     -- Item sem origem conhecida
     GearWindow:AddItem("1009")
     H.advance(0.2)
-    H.script(parts.buttons[5], "OnEnter")
-    has(table.concat(S(GameTooltip).lines, "\n"), L["Unknown source."], "origem desconhecida")
+    H.script(parts.buttons[5], "OnClick", "LeftButton")
+    has(View:Text(), L["Unknown source."], "origem desconhecida")
     GearWindow:Hide()
     ns.GearSourceJournal:Reset()
     Sources:Reset()
@@ -3016,9 +3079,11 @@ test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o bon
     set("ForeverDungeonJournal_Toggle", function() end)
     set("ForeverDungeonJournal_NS", {
         ChainStepLabel = function() end,
-        DB = { Scholomance = { bosses = { { name = "Gandling", loot = { { 1004, "Trinket A", "Trinket", "Misc", 3 } } } } } },
+        DB = { Scholomance = { level = "58-60", bosses = { { name = "Gandling", npcID = 644, loot = { { 1004, "Trinket A", "Trinket", "Misc", 3 } } } } } },
         QUEST_PREREQ_DETAILS = { [97413] = { name = "Step" } },
         QUEST_PREREQ_CHAINS = { [55] = { 54, 55, 56 } },
+        BAKED_PORTRAITS = { [644] = "Interface\\Portraits\\Gandling" },
+        BakedPortraitPath = function(id) if id == 644 then return "Interface\\Portraits\\Gandling" end end,
     })
     local addons = C_AddOns
     set("C_AddOns", setmetatable({
@@ -3074,12 +3139,16 @@ test("debug: /wu debug gear le dungeons, saque, origem dos itens, quests e o bon
     has(text, "addon #1 ForeverDungeonJournal (Forever Dungeon Journal)", "addon do diario encontrado")
     check(not text:find("addon #2 Details", 1, true), "so addons de dungeon journal")
     has(text, "global functions: ForeverDungeonJournal_Toggle", "funcoes do diario")
-    has(text, "NS functions (1): ChainStepLabel", "funcoes do namespace")
+    has(text, "NS functions (2): BakedPortraitPath, ChainStepLabel", "funcoes do namespace")
     has(text, "DB dungeons (1): Scholomance", "dungeons do diario")
-    has(text, "[bosses] 1 entries; [1] = name=Gandling | tables: loot(1)", "estrutura do boss")
+    has(text, "[bosses] 1 entries; [1] = name=Gandling, npcID=644 | tables: loot(1)", "estrutura do boss")
     has(text, "QUEST_PREREQ_DETAILS: 1 entries", "pre-requisitos de quest")
     has(text, "NS[DB][Scholomance][bosses][1][loot][1][1] in {1004, Trinket A, Trinket, Misc, 3}", "item achado no diario")
-    has(text, "up 3: name=Gandling | tables: loot(1)", "boss do item")
+    has(text, "up 3: name=Gandling, npcID=644 | tables: loot(1)", "boss do item")
+    has(text, "== ForeverDungeonJournal portraits and navigation ==", "secao de retratos")
+    has(text, "NS.BAKED_PORTRAITS: 1 entries", "tabela de retratos")
+    has(text, "sample: page Scholomance | boss Gandling | item 1004", "boss da amostra")
+    has(text, "BakedPortraitPath(644) -> Interface\\Portraits\\Gandling", "retrato pelo npcID")
     has(text, "  slot 1 (head): ", "item equipado")
     has(text, "DressUpModel methods: SetUnit, Undress, TryOn, Dress, SetItemTransmogInfo MISSING", "metodos do boneco")
     check(not text:find("section error", 1, true), "secoes sem erro")

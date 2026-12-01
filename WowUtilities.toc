@@ -87,6 +87,7 @@ Gear\ItemSources.lua
 Gear\GearStats.lua
 Gear\GearPlanCode.lua
 Gear\GearSlotButton.lua
+Gear\GearSourceView.lua
 Gear\GearStatsPanel.lua
 Gear\GearTab.lua
 Gear\GearWindow.lua

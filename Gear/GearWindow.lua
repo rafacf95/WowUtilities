@@ -55,7 +55,7 @@ local ITEM_EVENTS = { "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }
 
 local content, window -- quadro do conteúdo; janela própria (reserva)
 local model, scene, actor -- boneco: cena com ator (como a janela de personagem) ou DressUpModel (reserva)
-local dropdown, input, status, summary, details, detailsScroll, detailsChild, statsArea
+local dropdown, input, status, summary, detailsScroll, detailsChild, statsArea
 local buttons = {}   -- [slotID] = botão
 local selected       -- slotID selecionado (ou nil)
 local queued = false
@@ -78,25 +78,23 @@ end
 -- Seleção e entrada de itens
 -- ----------------------------------------------------------------
 
---- Origem do item do espaço selecionado, por extenso, na área de detalhes
---- (sem seleção: as instruções de uso).
+--- Origem do item do espaço selecionado na coluna da direita: dungeons com os
+--- cartões dos bosses (clicáveis) e o resto em texto (GearSourceView).
+--- Sem seleção: as instruções de uso.
 local function UpdateDetails()
-    if not details then return end
+    if not detailsChild then return end
     local entry = selected and Plan:Get(selected)
-    local text
+    local height
     if not entry then
-        text = L["Drag items onto the slots, or select a slot and Shift+click an item link. Right-click a slot for options."]
+        height = ns.GearSourceView:Render(detailsChild, RIGHT_W - 22, nil, nil, nil,
+            L["Drag items onto the slots, or select a slot and Shift+click an item link. Right-click a slot for options."])
     else
         local info = Items:Info(entry.id, entry.link)
-        local lines = ns.GearItemSources:Lines(entry.id, { fullChain = true })
-        text = string.format(L["Where to get %s:"], info.name or ("#" .. entry.id)) .. "\n"
-            .. (#lines > 0 and table.concat(lines, "\n") or L["Unknown source."])
-        if entry.note then text = text .. "\n" .. string.format(L["Note: %s"], entry.note) end
+        height = ns.GearSourceView:Render(detailsChild, RIGHT_W - 22, info.name or ("#" .. entry.id),
+            ns.GearItemSources:Detail(entry.id), entry.note)
     end
-    details:SetText(text)
-    -- Altura do conteúdo da rolagem acompanha o texto
-    local height = ns.SafeCall(details.GetStringHeight, details)
-    if detailsChild then detailsChild:SetHeight(math.max((type(height) == "number" and height or 0) + 8, 20)) end
+    -- Altura do conteúdo da rolagem acompanha o que foi desenhado
+    detailsChild:SetHeight(math.max((type(height) == "number" and height or 0) + 8, 20))
 end
 
 local function Select(slotID)
@@ -522,11 +520,6 @@ local function BuildRight()
     detailsScroll, detailsChild = Skin.Scroll(content, RIGHT_W - 18)
     detailsScroll:SetPoint("TOPLEFT", statsArea, "TOPLEFT", 0, 0)
     detailsScroll:SetPoint("BOTTOMRIGHT", statsArea, "BOTTOMRIGHT", -18, 0)
-    details = Skin.Text(detailsChild, "", "GameFontHighlightSmall")
-    details:SetPoint("TOPLEFT", detailsChild, "TOPLEFT", 0, 0)
-    details:SetWidth(RIGHT_W - 22)
-    details:SetJustifyH("LEFT")
-    details:SetJustifyV("TOP")
 
     Row({ { L["Stats"], function() Window:ToggleStats() end },
           { L["Export"], function() Window:ExportPlan() end },
@@ -629,7 +622,7 @@ function Window:Toggle() if self:IsShown() then self:Hide() else self:Show() end
 function Window:Parts()
     return { frame = content, window = window, model = model, scene = scene, actor = actor, input = input,
              status = status, summary = summary,
-             details = details, buttons = buttons, selected = selected, statsArea = statsArea }
+             buttons = buttons, selected = selected, statsArea = statsArea }
 end
 
 -- ----------------------------------------------------------------

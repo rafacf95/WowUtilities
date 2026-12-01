@@ -642,9 +642,9 @@ local function ForeverJournal(add)
 
     local nsTable = rawget(_G, "ForeverDungeonJournal_NS")
     if type(nsTable) ~= "table" then add("  ForeverDungeonJournal_NS: missing") return end
-    local fnNames, fnTotal = NamesOf(nsTable, true, 150)
+    local fnNames, fnTotal = NamesOf(nsTable, true, 1000)
     add(string.format("  NS functions (%d): %s", fnTotal, table.concat(fnNames, ", ")))
-    local dataNames, dataTotal = NamesOf(nsTable, false, 150)
+    local dataNames, dataTotal = NamesOf(nsTable, false, 400)
     local described = {}
     for _, key in ipairs(dataNames) do
         local value = nsTable[key]
@@ -805,6 +805,115 @@ local function Chains(add)
     end
 end
 
+-- ----------------------------------------------------------------
+-- Retratos dos bosses e abrir o diário num boss (planejador: cartão do boss
+-- com retrato e nível; clicar abre o ForeverDungeonJournal nele)
+-- ----------------------------------------------------------------
+
+local PORTRAIT_TABLES = { "BAKED_PORTRAITS", "BOSS_LEVELS", "STATIC_DISPLAY_IDS", "TRASH_MOB_DISPLAY_IDS",
+    "FOREVER_DUNGEONS", "INSTANCE_ID_TO_DUNGEON", "ORDER", "DUNGEON_SEARCH_ALIASES" }
+-- Funções que, pelo nome, só consultam dados: chamadas com o boss/dungeon/item da amostra
+local PURE_CALLS = { "BakedPortraitPath", "DungeonLevelRange", "GetItemSource", "BossDropSource", "BossDropText",
+    "FinalBossOf", "GetBossSharedLoot", "GetAuthoritativeItemQuality", "CurrentDungeon", "GetSelectedDungeon" }
+
+local function Sample(add, name, t)
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    add(string.format("  NS.%s: %d entries", name, #keys))
+    for i = 1, math.min(#keys, 4) do add(string.format("    [%s] = %s", tostring(keys[i]), Flat(t[keys[i]]))) end
+end
+
+--- Primeiro boss (não trash) que dropa um item da amostra: página, boss.
+local function SampleBoss(db)
+    for _, id in ipairs(ItemIDs()) do
+        for page, data in pairs(db) do
+            if type(data) == "table" and type(data.bosses) == "table" then
+                for _, boss in ipairs(data.bosses) do
+                    if type(boss) == "table" and boss.npcID and type(boss.loot) == "table" then
+                        for _, loot in ipairs(boss.loot) do
+                            if type(loot) == "table" and loot[1] == id then return page, boss, id end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function TryCall(add, nsTable, name, ...)
+    local fn = nsTable[name]
+    if type(fn) ~= "function" then add("    " .. name .. ": missing") return end
+    local args = { ... }
+    local labels = {}
+    for i, a in ipairs(args) do labels[i] = Show(a) end
+    local r = { pcall(fn, ...) }
+    if r[1] then
+        local values = {}
+        for i = 2, math.min(#r, 5) do values[#values + 1] = Flat(r[i]) end
+        add(string.format("    %s(%s) -> %s", name, table.concat(labels, ", "), #values > 0 and table.concat(values, " | ") or "nil"))
+    else
+        add(string.format("    %s(%s) -> error %s", name, table.concat(labels, ", "), tostring(r[2]):sub(1, 100)))
+    end
+end
+
+local function JournalPortraits(add)
+    add("")
+    add("== ForeverDungeonJournal portraits and navigation ==")
+    local nsTable = rawget(_G, "ForeverDungeonJournal_NS")
+    if type(nsTable) ~= "table" then add("  ForeverDungeonJournal_NS: missing") return end
+    for _, name in ipairs(PORTRAIT_TABLES) do
+        if type(nsTable[name]) == "table" then Sample(add, name, nsTable[name]) else add("  NS." .. name .. ": " .. Show(nsTable[name])) end
+    end
+    local db = type(nsTable.DB) == "table" and nsTable.DB or {}
+    local page, boss, itemID = SampleBoss(db)
+    add(string.format("  sample: page %s | boss %s | item %s", Show(page), Show(boss and boss.name), Show(itemID)))
+    if boss then
+        add("    boss fields: " .. Scalars(boss))
+        local data = db[page]
+        add("    page fields: " .. Scalars(data))
+        if type(data.entrance) == "table" then add("    page entrance: " .. Flat(data.entrance)) end
+    end
+    add("  read-only calls:")
+    for _, name in ipairs(PURE_CALLS) do
+        if name == "BakedPortraitPath" and boss then
+            TryCall(add, nsTable, name, boss.npcID)
+            TryCall(add, nsTable, name, boss.name)
+        elseif (name == "DungeonLevelRange" or name == "FinalBossOf") and page then
+            TryCall(add, nsTable, name, page)
+        elseif (name == "GetItemSource" or name == "BossDropSource" or name == "BossDropText"
+                or name == "GetAuthoritativeItemQuality") and itemID then
+            TryCall(add, nsTable, name, itemID)
+        elseif name == "GetBossSharedLoot" and boss then
+            TryCall(add, nsTable, name, boss)
+        elseif name == "CurrentDungeon" or name == "GetSelectedDungeon" then
+            TryCall(add, nsTable, name)
+        end
+    end
+    -- Funções da janela do diário (para abrir numa dungeon/boss)
+    local frame = rawget(_G, "ForeverDungeonJournalFrame")
+    if type(frame) == "table" then
+        local fns = {}
+        for k, v in pairs(frame) do if type(v) == "function" then fns[#fns + 1] = tostring(k) end end
+        table.sort(fns)
+        add(string.format("  ForeverDungeonJournalFrame functions (%d): %s", #fns, table.concat(fns, ", ")))
+        add("  ForeverDungeonJournalFrame data: " .. Scalars(frame))
+    end
+    local nav = {}
+    for k, v in pairs(nsTable) do
+        if type(v) == "function" then
+            local lower = tostring(k):lower()
+            if lower:find("select", 1, true) or lower:find("open", 1, true) or lower:find("show", 1, true)
+                or lower:find("focus", 1, true) or lower:find("goto", 1, true) or lower:find("navigate", 1, true)
+                or lower:find("page", 1, true) or lower:find("portrait", 1, true) then
+                nav[#nav + 1] = tostring(k)
+            end
+        end
+    end
+    table.sort(nav)
+    add(string.format("  NS navigation/portrait functions (%d): %s", #nav, table.concat(nav, ", ")))
+end
+
 local function Collected(add)
     add("")
     add("== Seen while playing (since load) ==")
@@ -869,7 +978,7 @@ function Gear:Report()
     local lines = {}
     local function add(text) lines[#lines + 1] = text end
     add("WowUtilities gear planner debug (read-only)")
-    for _, section in ipairs({ Environment, ApiPresence, Search, Addons, Dungeons, Items, Quests, Questie, ForeverJournal, Chains, Collected, Model, Events }) do
+    for _, section in ipairs({ Environment, ApiPresence, Search, Addons, Dungeons, Items, Quests, Questie, ForeverJournal, JournalPortraits, Chains, Collected, Model, Events }) do
         local ok, err = pcall(section, add)
         if not ok then add("  (section error: " .. tostring(err) .. ")") end
     end

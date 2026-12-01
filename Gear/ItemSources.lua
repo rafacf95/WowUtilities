@@ -70,12 +70,15 @@ local function Merge(list)
         if entry.kind == "boss" then
             local group = bosses[entry.place]
             if not group then
-                group = { kind = "boss", place = entry.place, who = {} }
+                group = { kind = "boss", place = entry.place, who = {}, rows = {} }
                 bosses[entry.place] = group
                 out[#out + 1] = group
             end
             if entry.who and not Covered(entry.npcIDs and entry.npcIDs[1], entry.who) then
                 table.insert(group.who, entry.who)
+                if entry.bossRef then
+                    table.insert(group.rows, { name = entry.who, index = entry.bossIndex, ref = entry.bossRef })
+                end
             end
             Cover(entry.npcIDs and entry.npcIDs[1], entry.who)
         elseif entry.kind == "trash" then
@@ -213,6 +216,52 @@ function Sources:Lines(id, opts)
         end
     end
     return lines
+end
+
+--- Origem para a coluna da direita do planejador:
+---   dungeons = { { place, level, location, rows = { { kind, name, index, ref, level, rare, mobs } } } }
+---              (bosses e trash do ForeverDungeonJournal, viram cartões clicáveis);
+---   lines    = o resto em texto (quests com a chain inteira, vendedores, drops, aprendido).
+function Sources:Detail(id)
+    local journal = ns.GearSourceJournal
+    local dungeons, byPlace, rest = {}, {}, {}
+    local function Dungeon(place)
+        local group = byPlace[place]
+        if not group then
+            local level, location = journal:PageInfo(place)
+            group = { place = place, level = level, location = location, rows = {} }
+            byPlace[place] = group
+            dungeons[#dungeons + 1] = group
+        end
+        return group
+    end
+    for _, entry in ipairs(self:Lookup(id)) do
+        if entry.kind == "boss" and entry.rows and #entry.rows > 0 then
+            local group = Dungeon(entry.place)
+            for _, row in ipairs(entry.rows) do
+                group.rows[#group.rows + 1] = { kind = "boss", name = row.name, index = row.index, ref = row.ref,
+                    level = journal:BossLevel(entry.place, row.ref), rare = journal:RareLabel(row.ref) }
+            end
+        elseif entry.kind == "trash" and entry.bossIndex then
+            local group = Dungeon(entry.place)
+            group.rows[#group.rows + 1] = { kind = "trash", name = L["Trash"], index = entry.bossIndex,
+                ref = entry.bossRef, mobs = entry.mobs }
+        else
+            rest[#rest + 1] = entry
+        end
+    end
+    local lines = {}
+    local showChains = ns.Config:Get("gear.showChains") == true
+    for _, entry in ipairs(rest) do
+        local format = FORMAT[entry.kind]
+        local ok, text = pcall(format or tostring, entry)
+        if ok and type(text) == "string" then lines[#lines + 1] = text end
+        if showChains and entry.kind == "quest" then
+            local okChain, status = pcall(ns.GearQuestChain.Status, ns.GearQuestChain, entry.questID, entry.questName)
+            if okChain and status then lines[#lines + 1] = ChainFull(status) end
+        end
+    end
+    return { dungeons = dungeons, lines = lines }
 end
 
 --- Situação das fontes externas, para a página de opções.

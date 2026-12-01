@@ -34,6 +34,7 @@ local PAPERDOLL_ONLY = { "CharacterStatsPaneScrollBox", "CharacterStatsPanePetSc
     "PaperDollSidebarTabs", "CharacterFrameRightPaneToggleButton" }
 
 local host, tab, open, previous
+local savedTitle -- título da janela antes de abrir o planejador
 local faded = {} -- [frame] = { alpha, mouse }: o que ficou transparente ao abrir (volta ao fechar)
 
 local function CharacterFrame() return rawget(_G, "CharacterFrame") end
@@ -106,6 +107,28 @@ local function Fade(frame, noMouse)
     faded[frame] = entry
 end
 
+--- Texto do título da janela (só o FontString: nenhuma função da janela é chamada).
+local function TitleText()
+    local frame = CharacterFrame()
+    local container = type(frame) == "table" and rawget(frame, "TitleContainer")
+    local text = type(container) == "table" and rawget(container, "TitleText")
+    if type(text) ~= "table" then text = rawget(_G, "CharacterFrameTitleText") end
+    if type(text) == "table" and type(text.SetText) == "function" then return text end
+end
+
+local function SetTitle()
+    local text = TitleText()
+    if not text then return end
+    savedTitle = text:GetText()
+    text:SetText(L["Gear planner"])
+end
+
+local function RestoreTitle()
+    local text = TitleText()
+    if text and savedTitle then text:SetText(savedTitle) end
+    savedTitle = nil
+end
+
 local function Unfade()
     for frame, entry in pairs(faded) do
         pcall(frame.SetAlpha, frame, entry.alpha)
@@ -121,6 +144,9 @@ function Tab:Close(restore)
     host:Hide()
     tab.SelectedTexture:Hide()
     Unfade()
+    -- Fechando sem trocar de aba: devolve o título. Trocando de aba, a janela já pôs o
+    -- título dela antes deste gancho rodar (não pode ser sobrescrito).
+    if restore then RestoreTitle() else savedTitle = nil end
     if restore and previous then SetChecked(TabOf(previous), true) end
     ns.Bus:Fire("GEAR_TAB_CLOSED")
 end
@@ -143,6 +169,7 @@ function Tab:Open()
     for _, other in ipairs(ModeTabs().Tabs) do SetChecked(other, false) end
     open = true
     tab.SelectedTexture:Show()
+    SetTitle()
     host:Show()
     ns.Bus:Fire("GEAR_TAB_OPENED")
     return true

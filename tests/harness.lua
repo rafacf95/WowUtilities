@@ -507,7 +507,13 @@ function DressUpModel:TryOn(item) S(self).worn = S(self).worn or {}; table.inser
 function DressUpModel:Worn() return S(self).worn or {} end
 -- Cena 3D com o ator do jogador (como a janela de personagem; ver /wu debug charframe)
 local ModelScene = Class("ModelScene", "Frame")
-function ModelScene:TransitionToModelSceneID(id) S(self).sceneID = id end
+function ModelScene:TransitionToModelSceneID(id)
+    S(self).sceneID = id
+    local camera = { zoom = 10 }
+    function camera:GetZoomDistance() return self.zoom end
+    function camera:SetZoomDistance(d) self.zoom = d end
+    rawset(self, "activeCamera", camera)
+end
 function ModelScene:GetPlayerActor()
     if not S(self).sceneID then return nil end
     if not S(self).actor then
@@ -2311,6 +2317,9 @@ test("gear: janela abre, adiciona por ID, link, arrastar e Shift+clique", functi
     eq(S(parts.scene).sceneID, 595, "mesma cena da janela de personagem")
     eq(parts.actor.unit, "player", "ator e o jogador")
     eq(parts.actor.sheathed, false, "armas a mostra")
+    eq(parts.scene.activeCamera.zoom, 10 * 0.78, "camera mais perto (boneco maior)")
+    GearWindow:Hide(); GearWindow:Show()
+    eq(parts.scene.activeCamera.zoom, 10 * 0.78, "zoom nao acumula ao reabrir")
     -- Girar arrastando: muda so o angulo do ator, sem animacao
     local cursorX = 100
     set("GetCursorPosition", function() return cursorX, 0 end)

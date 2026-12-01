@@ -44,6 +44,8 @@ local MODEL_ZOOM = 0.85  -- câmera um pouco mais perto (boneco maior; só no Dr
 local CHARACTER_SCENE_ID = 595
 local SCENE_TEMPLATE = "NonInteractableModelSceneMixinTemplate"
 local REDRESS_SECONDS = 0.3 -- o modelo carrega depois de SetModelByUnit: veste de novo um instante depois
+local SCENE_ZOOM = 0.78       -- câmera a 78% da distância da janela de personagem (boneco ~28% maior)
+local ACTOR_SCALE = 1.25      -- reserva, se a câmera não aceitar zoom: aumenta o próprio ator
 local ROTATE_SPEED = 0.01
 local COALESCE_SECONDS = 0.1
 local NAME_POPUP, DELETE_POPUP = "WOWUTILITIES_GEAR_PLAN_NAME", "WOWUTILITIES_GEAR_PLAN_DELETE"
@@ -203,11 +205,31 @@ end
 
 --- Veste o plano no boneco. reload = carregar o personagem de novo (só ao abrir:
 --- nas mudanças do plano só troca a roupa, sem desfazer o giro).
+local baseZoom -- distância original da câmera (o zoom não acumula a cada abertura)
+
+--- Aproxima a câmera da cena; sem a API de zoom, aumenta o ator.
+local function ApplyZoom()
+    if not (scene and actor) then return end
+    local camera = rawget(scene, "activeCamera")
+    if type(camera) ~= "table" and type(scene.GetActiveCamera) == "function" then camera = ns.SafeCall(scene.GetActiveCamera, scene) end
+    if type(camera) == "table" and type(camera.GetZoomDistance) == "function" and type(camera.SetZoomDistance) == "function" then
+        baseZoom = baseZoom or ns.SafeCall(camera.GetZoomDistance, camera)
+        if type(baseZoom) == "number" and baseZoom > 0 then
+            if type(camera.SetMinZoomDistance) == "function" then pcall(camera.SetMinZoomDistance, camera, baseZoom * SCENE_ZOOM * 0.5) end
+            pcall(camera.SetZoomDistance, camera, baseZoom * SCENE_ZOOM)
+            if type(camera.SnapToTargetInterpolationZoom) == "function" then pcall(camera.SnapToTargetInterpolationZoom, camera) end
+            return
+        end
+    end
+    if type(actor.SetScale) == "function" then pcall(actor.SetScale, actor, ACTOR_SCALE) end
+end
+
 local function TryOnPlan(reload)
     if actor then
         if reload then
             pcall(actor.SetModelByUnit, actor, "player", false, false)
             if type(actor.SetSheathed) == "function" then pcall(actor.SetSheathed, actor, false) end
+            ApplyZoom()
         end
         WearOn(actor)
         if C_Timer and C_Timer.After then C_Timer.After(REDRESS_SECONDS, function() if actor then WearOn(actor) end end) end

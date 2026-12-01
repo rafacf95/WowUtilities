@@ -261,7 +261,10 @@ function Sources:Detail(id)
             if okChain and status then lines[#lines + 1] = ChainFull(status) end
         end
     end
-    return { dungeons = dungeons, lines = lines }
+    -- Há um addon de dados ligado? (sem nenhum, a coluna explica como ter as origens)
+    local external = (ns.Config:Get("gear.sourceJournal") and journal:Available())
+        or (ns.Config:Get("gear.sourceQuestie") and ns.GearSourceQuestie:Available())
+    return { dungeons = dungeons, lines = lines, external = external and true or false }
 end
 
 --- Situação das fontes externas, para a página de opções.

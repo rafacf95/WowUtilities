@@ -2783,6 +2783,13 @@ test("gear: origem so na coluna da direita: dungeon em destaque e cartoes dos bo
     H.advance(0.2)
     H.script(parts.buttons[5], "OnClick", "LeftButton")
     has(View:Text(), L["Unknown source."], "origem desconhecida")
+    -- Sem addon de dados: explica como ter as origens
+    set("ForeverDungeonJournal_NS", nil)
+    set("QuestieLoader", nil)
+    ns.GearSourceJournal:Reset()
+    Sources:Reset()
+    GearWindow:Refresh()
+    has(View:Text(), L["Install the Dungeon Journal or Questie addon to see where items come from. Items you loot or get from quests will also show here as you play."], "dica sem addons")
     GearWindow:Hide()
     ns.GearSourceJournal:Reset()
     Sources:Reset()

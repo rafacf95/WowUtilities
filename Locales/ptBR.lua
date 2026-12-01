@@ -322,6 +322,7 @@ ns.RegisterLocale("ptBR", {
     ["Open the gear planner"] = "Abrir o planejador de equipamento",
     ["Select the slot to see where to get it."] = "Selecione o espaço para ver onde conseguir.",
     ["Click to open it in the Dungeon Journal."] = "Clique para abrir no Dungeon Journal.",
+    ["Install the Dungeon Journal or Questie addon to see where items come from. Items you loot or get from quests will also show here as you play."] = "Instale o addon Dungeon Journal ou o Questie para ver de onde vêm os itens. Os itens que você saquear ou receber de quests também passam a aparecer aqui enquanto você joga.",
     ["Trash"] = "Trash",
     ["RARE"] = "RARO",
     ["Imported"] = "Importado",

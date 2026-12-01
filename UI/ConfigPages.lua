@@ -254,9 +254,9 @@ Append(trinkets, {
 local gear = {
     { header = L["Gear planner"] },
     { checkbox = "gear.enabled", label = L["Enable the gear planner"] },
-    { checkbox = "gear.characterButton", label = L["Button on the character window"], indent = 1 },
+    { checkbox = "gear.characterButton", label = L["Planner tab on the character window"], indent = 1 },
     { text = L["Plan your best in slot gear: one plan or more per character, with the item level and what you already have."] .. " "
-             .. L["Open it with /wu gear or with the button on the character window."], font = "GameFontDisableSmall" },
+             .. L["Open it with /wu gear or with the Planner tab on the character window (without the tab, it opens in its own window)."], font = "GameFontDisableSmall" },
     { buttons = { { text = L["Open the gear planner"], width = 200, onClick = function() ns.GearWindow:Show() end } } },
     { header = L["Where items come from"] },
     { checkbox = "gear.sourceJournal", label = L["Use the ForeverDungeonJournal addon"] },

@@ -5,7 +5,8 @@
 --  equipamento numa aba própria: como as abas (inclusive as laterais
 --  do Forever: personagem, reputação, perícias, "Statistics"...) são
 --  criadas, onde ficam, que painel cada uma mostra e que funções trocam
---  de aba. Só lê; não altera nada.
+--  de aba, e como é o boneco 3D da janela (ModelScene) para o planejador
+--  girar sem animação. Só lê; cria apenas cenas de teste escondidas.
 --  Dica: abra a janela de personagem antes de rodar.
 -- ============================================================
 
@@ -238,11 +239,79 @@ local function TabInternals(add)
     end
 end
 
+-- ----------------------------------------------------------------
+-- Boneco 3D: ModelScene da janela de personagem e do provador (o planejador
+-- quer girar o boneco sem a animação de virar, como a janela de personagem)
+-- ----------------------------------------------------------------
+
+local SCENE_TEMPLATES = { "ModelSceneMixinTemplate", "NonInteractableModelSceneMixinTemplate",
+    "PanningModelSceneMixinTemplate", "WrappedAndUnwrappedModelScene" }
+local ACTOR_METHODS = { "SetModelByUnit", "TryOn", "Undress", "Dress", "SetYaw", "GetYaw", "SetSheathed",
+    "SetAnimation", "SetItemTransmogInfo", "ReleaseFrontEndAnimation", "SetPosition", "SetScale" }
+local SCENE_METHODS = { "TransitionToModelSceneID", "GetPlayerActor", "GetActorByTag", "CreateActor",
+    "AcquireActor", "ReleaseAllActors", "GetModelSceneID", "SetFromModelSceneID", "ClearScene",
+    "AcquireAndInitializeActor" }
+
+local sceneFrame -- cena de teste (criada uma vez, escondida)
+
+local function Present(obj, names)
+    local parts = {}
+    for _, name in ipairs(names) do
+        parts[#parts + 1] = name .. (type(obj) == "table" and type(obj[name]) == "function" and "" or " NO")
+    end
+    return table.concat(parts, ", ")
+end
+
+local function DescribeScene(add, label, scene)
+    if type(scene) ~= "table" then add("  " .. label .. ": nil") return end
+    add(string.format("  %s: %s | data: %s", label, Describe(scene), table.concat(DataKeys(scene, 30), ", ")))
+    add("    scene methods: " .. Present(scene, SCENE_METHODS))
+    local actor = Call(scene, "GetPlayerActor")
+    add("    GetPlayerActor: " .. Show(actor and Call(actor, "GetObjectType") or actor))
+    if type(actor) == "table" then
+        add("    actor methods: " .. Present(actor, ACTOR_METHODS))
+        add("    actor yaw " .. Show(Call(actor, "GetYaw")) .. " | data: " .. table.concat(DataKeys(actor, 20), ", "))
+    end
+end
+
+local function ModelScenes(add)
+    add("")
+    add("== 3D model scenes ==")
+    DescribeScene(add, "CharacterModelScene", rawget(_G, "CharacterModelScene"))
+    local dressUp = rawget(_G, "DressUpFrame")
+    DescribeScene(add, "DressUpFrame.ModelScene", type(dressUp) == "table" and rawget(dressUp, "ModelScene") or nil)
+    add("  globals: CAMERA_TRANSITION_TYPE_IMMEDIATE " .. Show(rawget(_G, "CAMERA_TRANSITION_TYPE_IMMEDIATE"))
+        .. " | CAMERA_MODIFICATION_TYPE_DISCARD " .. Show(rawget(_G, "CAMERA_MODIFICATION_TYPE_DISCARD"))
+        .. " | Enum.ModelSceneType " .. Show(type(Enum) == "table" and Enum.ModelSceneType ~= nil))
+    -- Cena de teste com cada template (escondida); usa o ID de cena da janela de personagem
+    local characterScene = rawget(_G, "CharacterModelScene")
+    local sceneID = characterScene and (Call(characterScene, "GetModelSceneID") or rawget(characterScene, "modelSceneID"))
+    add("  character scene ID: " .. Show(sceneID))
+    for _, template in ipairs(SCENE_TEMPLATES) do
+        local ok, frame = pcall(CreateFrame, "ModelScene", nil, UIParent, template)
+        if ok and type(frame) == "table" then
+            frame:Hide()
+            local actor
+            if sceneID and type(frame.TransitionToModelSceneID) == "function" then
+                pcall(frame.TransitionToModelSceneID, frame, sceneID, rawget(_G, "CAMERA_TRANSITION_TYPE_IMMEDIATE") or 1,
+                    rawget(_G, "CAMERA_MODIFICATION_TYPE_DISCARD") or 1, true)
+                actor = Call(frame, "GetPlayerActor")
+            end
+            add(string.format("  template %s: created | methods %s | player actor %s", template,
+                Present(frame, { "TransitionToModelSceneID", "GetPlayerActor" }), Show(actor ~= nil)))
+            if type(actor) == "table" then add("    actor methods: " .. Present(actor, ACTOR_METHODS)) end
+            sceneFrame = sceneFrame or frame
+        else
+            add(string.format("  template %s: %s", template, ok and "no frame" or ("error " .. Show(tostring(frame):sub(1, 80)))))
+        end
+    end
+end
+
 function CharFrame:Report()
     local lines = {}
     local function add(text) lines[#lines + 1] = text end
     add("WowUtilities character frame debug (read-only; open the character window first)")
-    for _, section in ipairs({ Environment, Functions, Tabs, Subframes, Children, Search, TabInternals }) do
+    for _, section in ipairs({ Environment, Functions, Tabs, Subframes, Children, Search, TabInternals, ModelScenes }) do
         local ok, err = pcall(section, add)
         if not ok then add("  (section error: " .. tostring(err) .. ")") end
     end

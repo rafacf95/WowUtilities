@@ -107,7 +107,7 @@ local DEFAULTS = {
     },
     gear = {
         enabled         = true, -- planejador de equipamento (/wu gear)
-        characterButton = true, -- botão na janela de personagem
+        characterButton = true, -- aba "Planejador" na janela de personagem (sem ela: janela própria)
         sourceJournal   = true, -- origem pelo addon ForeverDungeonJournal (se instalado)
         sourceQuestie   = true, -- origem pelo Questie (se instalado)
         sourceLearned   = true, -- origem aprendida jogando (saques e quests)

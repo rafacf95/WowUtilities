@@ -51,8 +51,9 @@ instead of many, and each one can be turned on or off separately.
   Enchanters, if you want (on the Inspect window, a separate option).
 
 ### Gear planner
-- **Plan your best in slot gear** (`/wu gear` or the button on the character window): a window laid
-  out like the character window, with a 3D model wearing the plan. One plan or more per character.
+- **Plan your best in slot gear** in a new **Planner tab** on the character window (below Statistics),
+  or with `/wu gear`: slots laid out like the character window, with a 3D model wearing the plan. One
+  plan or more per character. Without the tab (option), it opens in its own window.
 - Add items by dragging them onto a slot, by selecting a slot and Shift+clicking an item link, or by
   typing the **item ID** (or pasting a link). Shows the item level, the plan's average item level
   and a check mark on what you already have (equipped, in your bags or in your bank, remembered
@@ -83,7 +84,7 @@ when installed, its bar textures appear in the flight bar and resource bar optio
 | Command | What it does |
 |---|---|
 | `/wu` or `/wowutilities` | Opens the settings window |
-| `/wu gear` | Opens the gear planner |
+| `/wu gear` or `/bis` | Opens the gear planner |
 | `/wu taxi` | Lists the recorded flight times |
 | `/wu taxi clear` | Deletes the recorded flight times (asks for confirmation) |
 | `/wu debug <name>` | Diagnostic report to copy into a bug report: `bags`, `bank`, `character`, `enchants`, `inspect`, `power`, `swing`, `gear`, `charframe`, `editmode`, `anchors`, `trinkets`, `wardrobe`, `ui`, or a unit such as `target` |
@@ -129,7 +130,7 @@ Utilidades para o **WoW Forever** reunidas num só addon, cada uma ligável e de
 - **Barra de recurso:** mana, raiva ou energia conforme a classe e a forma, com os pontos de combo
   para Ladinos e Druidas na Forma de Felino (desligada por padrão).
 - **Nível de item e encantamentos:** nas bolsas e no banco padrão, na janela de personagem e na janela de inspeção.
-- **Planejador de equipamento:** `/wu gear` ou o botão na janela de personagem. Planos de BiS por
+- **Planejador de equipamento:** aba "Planejador" na janela de personagem (abaixo de Statistics) ou `/wu gear`. Planos de BiS por
   personagem; adicione itens arrastando, com Shift+clique num link ou pelo ID do item. Mostra o item
   level médio e marca o que você já tem (equipado, nas bolsas ou no banco).
   Mostra de onde vem cada item (dungeon e boss, trash, quest, drop, vendedor), lendo os addons
@@ -141,7 +142,7 @@ Com o addon opcional **LibEditMode**, a barra de voo, a barra de recurso e o sel
 pelo **Modo de Edição** do jogo (por layout, com âncora em outras janelas). Sem ele, destrave e
 arraste pela janela de configuração.
 
-**Comandos:** `/wu` abre a configuração; `/wu gear` abre o planejador de equipamento; `/wu taxi` lista os tempos de voo; `/wu taxi clear`
+**Comandos:** `/wu` abre a configuração; `/wu gear` (ou `/bis`) abre o planejador de equipamento; `/wu taxi` lista os tempos de voo; `/wu taxi clear`
 apaga; `/wu debug <nome>` gera um relatório para anexar a relatos de bug.
 
 **Instalação:** pelo aplicativo do [CurseForge](https://www.curseforge.com/wow/addons/wowutilities)

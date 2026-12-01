@@ -1,0 +1,238 @@
+-- ============================================================
+--  GearTab.lua
+--  Aba "Planejador" na janela de personagem do Forever: uma 7ª aba
+--  lateral (mesmo visual das outras: atlas common-sidetab, máscara,
+--  moldura de selecionada e brilho), abaixo da última aba visível, e um
+--  espaço que cobre a janela (abaixo da borda) onde o conteúdo do
+--  planejador é mostrado. Ver /wu debug charframe.
+--  Troca de abas: ao abrir, esconde o painel ativo (activeSubframe) e
+--  desmarca as outras abas; ganchos em ShowSubFrame/OnModeTabClicked e no
+--  OnHide da janela fecham o planejador e devolvem o painel certo.
+--  Não altera CHARACTERFRAME_SUBFRAMES nem funções da janela (só ganchos).
+-- ============================================================
+
+local _, ns = ...
+local L = ns.L
+
+local Tab = {}
+ns.GearTab = Tab
+
+local ICON = "Interface\\Icons\\INV_Chest_Plate04"
+-- Nível do espaço do planejador: acima dos painéis e do fundo da janela (níveis 2..110),
+-- abaixo do retrato da classe (PortraitContainer, nível 400) e da borda (500).
+local HOST_LEVEL = 300
+local TAB_SIZE = 55
+
+-- Peças da janela que só pertencem à aba de personagem e apareceriam por trás do
+-- planejador (o fundo das áreas esquerda/direita é o mesmo das outras abas).
+local PAPERDOLL_ONLY = { "CharacterStatsPaneScrollBox", "CharacterStatsPanePetScrollBox", "CharacterStatsPane",
+    "PaperDollSidebarTabs", "CharacterFrameRightPaneToggleButton" }
+
+local host, tab, open, previous
+local hiddenByUs = {} -- peças que escondemos ao abrir (voltam ao voltar para a aba de personagem)
+
+local function CharacterFrame() return rawget(_G, "CharacterFrame") end
+
+local function ModeTabs()
+    local frame = CharacterFrame()
+    local container = type(frame) == "table" and rawget(frame, "ModeTabs") or rawget(_G, "CharacterFrameModeTabs")
+    if type(container) == "table" and type(rawget(container, "Tabs")) == "table" then return container end
+end
+
+--- A janela tem as abas laterais do Forever?
+function Tab:Available() return ModeTabs() ~= nil end
+
+function Tab:IsOpen() return open == true end
+function Tab:Host() return host end
+function Tab:Button() return tab end
+
+local function Atlas(parent, layer, atlas, w, h)
+    local texture = parent:CreateTexture(nil, layer)
+    if ns.Skin.HasAtlas(atlas) then
+        texture:SetAtlas(atlas)
+    else
+        texture:SetColorTexture(0.2, 0.2, 0.22, layer == "BACKGROUND" and 0.9 or 0.35)
+    end
+    texture:SetSize(w, h)
+    texture:SetPoint("CENTER")
+    return texture
+end
+
+--- Última aba visível das outras (a nossa fica logo abaixo).
+local function LastTab()
+    local last
+    for _, other in ipairs(ModeTabs().Tabs) do
+        if other ~= tab and type(other.IsShown) == "function" and other:IsShown() then last = other end
+    end
+    return last
+end
+
+local function Anchor()
+    if not tab then return end
+    local last = LastTab()
+    tab:ClearAllPoints()
+    if last then
+        tab:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, -2)
+    else
+        tab:SetPoint("TOPLEFT", ModeTabs(), "TOPLEFT", 0, 0)
+    end
+end
+
+local function SetChecked(other, flag)
+    if type(other) == "table" and type(other.SetChecked) == "function" then pcall(other.SetChecked, other, flag) end
+end
+
+local function TabOf(frameName)
+    for _, other in ipairs(ModeTabs() and ModeTabs().Tabs or {}) do
+        if rawget(other, "frameName") == frameName then return other end
+    end
+end
+
+--- Fecha o planejador. restore = mostrar de volta o painel que estava aberto;
+--- target = painel que vai aparecer agora (as peças da aba de personagem só voltam para ela).
+function Tab:Close(restore, target)
+    if not open then return end
+    open = false
+    host:Hide()
+    tab.SelectedTexture:Hide()
+    target = target or (restore and previous) or nil
+    if target == "PaperDollFrame" then
+        for frame in pairs(hiddenByUs) do frame:Show() end
+    end
+    wipe(hiddenByUs)
+    if restore and previous then
+        local frame = rawget(_G, previous)
+        if type(frame) == "table" then frame:Show() end
+        SetChecked(TabOf(previous), true)
+    end
+    ns.Bus:Fire("GEAR_TAB_CLOSED")
+end
+
+--- Abre o planejador na janela de personagem (abre a janela se preciso).
+function Tab:Open()
+    if not host then return false end
+    local frame = CharacterFrame()
+    if not frame:IsShown() then
+        local toggle = rawget(_G, "ToggleCharacter")
+        if type(toggle) == "function" then pcall(toggle, "PaperDollFrame") else frame:Show() end
+    end
+    if open then return true end
+    previous = rawget(frame, "activeSubframe")
+    local active = type(previous) == "string" and rawget(_G, previous) or nil
+    if type(active) == "table" then active:Hide() end
+    for _, other in ipairs(ModeTabs().Tabs) do SetChecked(other, false) end
+    wipe(hiddenByUs)
+    for _, name in ipairs(PAPERDOLL_ONLY) do
+        local piece = rawget(_G, name)
+        if type(piece) == "table" and type(piece.IsShown) == "function" and piece:IsShown() then
+            piece:Hide()
+            hiddenByUs[piece] = true
+        end
+    end
+    open = true
+    tab.SelectedTexture:Show()
+    host:Show()
+    ns.Bus:Fire("GEAR_TAB_OPENED")
+    return true
+end
+
+--- Logo abaixo do retrato (o fundo do planejador não pode cobri-lo).
+local function HostLevel(frame)
+    local portrait = rawget(frame, "PortraitContainer")
+    local ok, level = false, nil
+    if type(portrait) == "table" and type(portrait.GetFrameLevel) == "function" then
+        ok, level = pcall(portrait.GetFrameLevel, portrait)
+    end
+    if ok and type(level) == "number" and level > 150 then return level - 10 end
+    return HOST_LEVEL
+end
+
+local function BuildHost()
+    local frame = CharacterFrame()
+    host = CreateFrame("Frame", "WowUtilitiesGearTabHost", frame)
+    host:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -20)
+    host:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    host:SetFrameLevel(HostLevel(frame))
+    host:EnableMouse(true) -- não deixa o clique passar para o painel de baixo
+    -- Sem fundo próprio: aparece o fundo das áreas da janela, o mesmo das outras abas
+    host:Hide()
+end
+
+local function BuildTab()
+    tab = CreateFrame("Button", "WowUtilitiesGearModeTab", ModeTabs())
+    tab:SetSize(TAB_SIZE, TAB_SIZE)
+    tab.Background = Atlas(tab, "BACKGROUND", "common-sidetab", TAB_SIZE, 60)
+    tab.Icon = tab:CreateTexture(nil, "ARTWORK")
+    tab.Icon:SetSize(50, 50)
+    tab.Icon:SetPoint("CENTER", -4, 0)
+    tab.Icon:SetTexture(ICON)
+    if ns.Skin.HasAtlas("common-sidetab-mask") and type(tab.CreateMaskTexture) == "function" then
+        local ok, mask = pcall(tab.CreateMaskTexture, tab)
+        if ok and mask then
+            mask:SetAtlas("common-sidetab-mask")
+            mask:SetSize(TAB_SIZE, 60)
+            mask:SetPoint("CENTER")
+            pcall(tab.Icon.AddMaskTexture, tab.Icon, mask)
+        end
+    end
+    tab.SelectedTexture = Atlas(tab, "OVERLAY", "common-sidetab-selected", TAB_SIZE, 60)
+    tab.SelectedTexture:Hide()
+    tab.HighlightTexture = Atlas(tab, "HIGHLIGHT", "common-sidetab-hover", TAB_SIZE, 60)
+    tab:SetScript("OnClick", function() ns.GearWindow:Show() end)
+    tab:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(L["Gear planner"], 1, 1, 1)
+        GameTooltip:AddLine(L["Plan your best in slot gear."], 0.8, 0.8, 0.8)
+        GameTooltip:Show()
+    end)
+    tab:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    Anchor()
+end
+
+--- Outra aba foi pedida: fecha o planejador e garante que o painel pedido apareça
+--- (a janela pode ignorar o pedido quando o painel já é o "ativo").
+local function OnOtherTab(frameName)
+    if not open then return end
+    Tab:Close(false, frameName)
+    local frame = type(frameName) == "string" and rawget(_G, frameName) or nil
+    if type(frame) == "table" then frame:Show() end
+    SetChecked(TabOf(frameName), true)
+end
+
+local function InstallHooks()
+    local frame = CharacterFrame()
+    if type(frame.ShowSubFrame) == "function" then
+        hooksecurefunc(frame, "ShowSubFrame", function(_, frameName) OnOtherTab(frameName) end)
+    end
+    if type(frame.OnModeTabClicked) == "function" then
+        hooksecurefunc(frame, "OnModeTabClicked", function(_, clicked)
+            OnOtherTab(type(clicked) == "table" and rawget(clicked, "frameName") or nil)
+        end)
+    end
+    if type(frame.UpdateTabLayout) == "function" then hooksecurefunc(frame, "UpdateTabLayout", Anchor) end
+    frame:HookScript("OnHide", function() Tab:Close(true) end)
+    frame:HookScript("OnShow", Anchor)
+end
+
+--- Mostra/esconde a aba conforme as opções.
+function Tab:UpdateVisibility()
+    if not tab then return end
+    local shown = ns.Config:Get("gear.enabled") == true and ns.Config:Get("gear.characterButton") == true
+    if shown then tab:Show() else tab:Hide(); self:Close(true) end
+end
+
+--- Cria a aba e o espaço (uma vez), se a janela tiver as abas laterais.
+function Tab:Install()
+    if tab or not self:Available() then return tab ~= nil end
+    BuildHost()
+    BuildTab()
+    InstallHooks()
+    self:UpdateVisibility()
+    return true
+end
+
+ns.Bus:Subscribe("READY", function() Tab:Install() end)
+ns.Bus:Subscribe("CONFIG_CHANGED", function(path)
+    if type(path) == "string" and (path == "gear" or path:find("^gear%.")) then Tab:UpdateVisibility() end
+end)

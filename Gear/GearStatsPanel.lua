@@ -1,9 +1,9 @@
 -- ============================================================
 --  GearStatsPanel.lua
---  Painel colado ao lado direito da janela do planejador: soma dos
---  atributos do plano e a diferença para o equipado (verde = o plano
---  ganha, vermelho = perde), mais o dano por segundo das armas.
---  Abre e fecha pelo botão "Atributos". Os números vêm de GearStats.
+--  Soma dos atributos do plano e a diferença para o equipado (verde = o
+--  plano ganha, vermelho = perde), mais o dano por segundo das armas.
+--  Mostrado na coluna da direita do planejador, no lugar dos detalhes do
+--  espaço (o botão "Atributos" alterna). Os números vêm de GearStats.
 -- ============================================================
 
 local _, ns = ...
@@ -12,7 +12,7 @@ local L = ns.L
 local Panel = {}
 ns.GearStatsPanel = Panel
 
-local WIDTH, ROW_HEIGHT, MAX_ROWS = 250, 16, 28
+local ROW_HEIGHT, MAX_ROWS = 15, 14
 local panel, title, rows, footer = nil, nil, {}, nil
 
 local function Number(value, decimals)
@@ -32,25 +32,24 @@ local function Row(index)
     if rows[index] then return rows[index] end
     local row = {}
     row.label = ns.Skin.Text(panel, "", "GameFontNormalSmall")
-    row.label:SetPoint("TOPLEFT", 14, -36 - (index - 1) * ROW_HEIGHT)
+    row.label:SetPoint("TOPLEFT", 0, -22 - (index - 1) * ROW_HEIGHT)
     row.label:SetJustifyH("LEFT")
     row.value = ns.Skin.Text(panel, "", "GameFontHighlightSmall")
-    row.value:SetPoint("TOPRIGHT", -14, -36 - (index - 1) * ROW_HEIGHT)
+    row.value:SetPoint("TOPRIGHT", 0, -22 - (index - 1) * ROW_HEIGHT)
     row.value:SetJustifyH("RIGHT")
     rows[index] = row
     return row
 end
 
-local function Build(parent)
-    panel = ns.Skin.Panel("WowUtilitiesGearStatsPanel", parent)
-    panel:SetWidth(WIDTH)
-    panel:SetPoint("TOPLEFT", parent, "TOPRIGHT", 2, -30)
-    panel:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 2, 30)
+--- Monta o painel ocupando `area` (a coluna da direita do planejador).
+local function Build(area)
+    panel = CreateFrame("Frame", "WowUtilitiesGearStatsPanel", area)
+    panel:SetAllPoints(area)
     title = ns.Skin.Text(panel, L["Plan stats"], "GameFontNormal")
-    title:SetPoint("TOPLEFT", 14, -14)
+    title:SetPoint("TOPLEFT", 0, 0)
     footer = ns.Skin.Text(panel, L["Item stats only: no enchants or set bonuses. In brackets: difference to what you have equipped."], "GameFontDisableSmall")
-    footer:SetPoint("BOTTOMLEFT", 14, 12)
-    footer:SetPoint("RIGHT", panel, "RIGHT", -14, 0)
+    footer:SetPoint("BOTTOMLEFT", 0, 0)
+    footer:SetPoint("RIGHT", panel, "RIGHT", 0, 0)
     footer:SetJustifyH("LEFT")
     panel:Hide()
 end
@@ -81,9 +80,9 @@ function Panel:Refresh()
     for i = index + 1, #rows do rows[i].label:SetText(""); rows[i].value:SetText("") end
 end
 
---- Abre/fecha o painel ao lado de `parent` (a janela do planejador).
-function Panel:Toggle(parent)
-    if not panel then Build(parent) end
+--- Mostra/esconde o painel dentro de `area` (montado na primeira vez).
+function Panel:Toggle(area)
+    if not panel then Build(area) end
     if panel:IsShown() then panel:Hide() else panel:Show(); self:Refresh() end
 end
 

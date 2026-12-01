@@ -505,6 +505,25 @@ end
 function DressUpModel:Undress() S(self).worn = {} end
 function DressUpModel:TryOn(item) S(self).worn = S(self).worn or {}; table.insert(S(self).worn, item) end
 function DressUpModel:Worn() return S(self).worn or {} end
+-- Cena 3D com o ator do jogador (como a janela de personagem; ver /wu debug charframe)
+local ModelScene = Class("ModelScene", "Frame")
+function ModelScene:TransitionToModelSceneID(id) S(self).sceneID = id end
+function ModelScene:GetPlayerActor()
+    if not S(self).sceneID then return nil end
+    if not S(self).actor then
+        local actor = { worn = {}, yaw = 0, animations = 0 }
+        function actor:SetModelByUnit(unit) self.unit = unit end
+        function actor:Undress() self.worn = {} end
+        function actor:TryOn(item) table.insert(self.worn, item) end
+        function actor:SetYaw(yaw) self.yaw = yaw end
+        function actor:GetYaw() return self.yaw end
+        function actor:SetSheathed(flag) self.sheathed = flag end
+        function actor:SetAnimation() self.animations = self.animations + 1 end
+        function actor:Worn() return self.worn end
+        S(self).actor = actor
+    end
+    return S(self).actor
+end
 
 local Tooltip = Class("GameTooltip", "Frame")
 function Tooltip:SetOwner(owner) S(self).owner = owner; S(self).lines = {} end
@@ -789,6 +808,47 @@ CharacterFrame = CreateFrame("Frame", "CharacterFrame", UIParent)
 PaperDollFrame = CreateFrame("Frame", "PaperDollFrame", CharacterFrame)
 CharacterModelScene = CreateFrame("Frame", "CharacterModelScene", PaperDollFrame)
 CharacterModelScene:SetFrameLevel(50)
+-- Abas laterais do Forever (ver /wu debug charframe): ModeTabs.Tabs, frameName, SetChecked,
+-- ShowSubFrame / OnModeTabClicked trocam o painel e marcam a aba.
+ReputationFrame = CreateFrame("Frame", "ReputationFrame", CharacterFrame)
+ReputationFrame:Hide()
+CharacterFrameRightPaneToggleButton = CreateFrame("Button", "CharacterFrameRightPaneToggleButton", CharacterFrame)
+CharacterStatsPaneScrollBox = CreateFrame("Frame", "CharacterStatsPaneScrollBox", CharacterFrame)
+PaperDollSidebarTabs = CreateFrame("Frame", "PaperDollSidebarTabs", CharacterFrame)
+do
+    local container = CreateFrame("Frame", "CharacterFrameModeTabs", CharacterFrame)
+    container.Tabs = {}
+    local panels = { "PaperDollFrame", "ReputationFrame", "TokenFrame", "PVPRankFrame", "SkillsFrame", "StatisticsFrame" }
+    for i, name in ipairs(panels) do
+        local tab = CreateFrame("Frame", "CharacterFrameModeTab" .. i, container)
+        tab.frameName = name
+        function tab:SetChecked(flag) S(self).checked = flag end
+        function tab:IsChecked() return S(self).checked == true end
+        if i == 1 then tab:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
+        else tab:SetPoint("TOPLEFT", container.Tabs[i - 1], "BOTTOMLEFT", 0, -2) end
+        container.Tabs[i] = tab
+    end
+    container.Tabs[1]:SetChecked(true)
+    CharacterFrame.ModeTabs = container
+    CharacterFrame.PortraitContainer = CreateFrame("Frame", nil, CharacterFrame)
+    CharacterFrame.PortraitContainer:SetFrameLevel(400)
+    CharacterFrame.activeSubframe = "PaperDollFrame"
+    function CharacterFrame:ShowSubFrame(name)
+        for _, panel in ipairs(panels) do
+            local frame = rawget(_G, panel)
+            if frame then if panel == name then frame:Show() else frame:Hide() end end
+        end
+        for _, tab in ipairs(container.Tabs) do tab:SetChecked(tab.frameName == name) end
+        -- Como o jogo: a lista de atributos e os icones do painel direito so na aba de personagem
+        for _, piece in ipairs({ CharacterStatsPaneScrollBox, PaperDollSidebarTabs, CharacterFrameRightPaneToggleButton }) do
+            if name == "PaperDollFrame" then piece:Show() else piece:Hide() end
+        end
+        self.activeSubframe = name
+    end
+    function CharacterFrame:OnModeTabClicked(tab) self:ShowSubFrame(tab.frameName) end
+    function CharacterFrame:UpdateTabLayout() end
+end
+function ToggleCharacter() if CharacterFrame:IsShown() then CharacterFrame:Hide() else CharacterFrame:Show() end end
 function ClearCursor() H.cursor = nil end
 
 function H.inventoryTooltip(slot, unit)
@@ -2246,7 +2306,20 @@ test("gear: janela abre, adiciona por ID, link, arrastar e Shift+clique", functi
     GearWindow:Refresh()
     eq(parts.buttons[1].ilvl:GetText(), "200", "nivel do capacete")
     eq(parts.buttons[1].info.id, 1001, "item no botao")
-    has(table.concat(parts.model:Worn(), " "), "item:1004", "boneco veste o plano")
+    has(table.concat(parts.actor:Worn(), " "), "item:1004", "boneco veste o plano")
+    eq(parts.scene:GetFrameLevel() ~= nil, true, "cena criada")
+    eq(S(parts.scene).sceneID, 595, "mesma cena da janela de personagem")
+    eq(parts.actor.unit, "player", "ator e o jogador")
+    eq(parts.actor.sheathed, false, "armas a mostra")
+    -- Girar arrastando: muda so o angulo do ator, sem animacao
+    local cursorX = 100
+    set("GetCursorPosition", function() return cursorX, 0 end)
+    H.script(parts.scene, "OnMouseDown")
+    cursorX = 150
+    H.script(parts.scene, "OnUpdate")
+    H.script(parts.scene, "OnMouseUp")
+    eq(parts.actor:GetYaw(), 0.5, "girou pelo angulo")
+    eq(parts.actor.animations, 0, "sem animacao de virar")
     eq(parts.buttons[2].info, nil, "espaco vazio")
     GearWindow:Hide()
 end)
@@ -2299,21 +2372,91 @@ test("gear: novo plano, renomear e excluir pela janela (popups)", function()
     GearWindow:Hide()
 end)
 
-test("gear: opcoes ligam e desligam a janela e o botao do personagem", function()
+test("gear: aba Planejador na janela de personagem (abrir, trocar de aba, fechar)", function()
     ResetGear()
-    local charButton = GearWindow:Parts().characterButton
-    check(charButton, "botao na janela de personagem")
-    check(charButton:IsShown(), "botao visivel")
-    eq(charButton:GetParent(), PaperDollFrame, "so na aba de personagem")
-    check(charButton:GetFrameLevel() > CharacterModelScene:GetFrameLevel(), "acima do boneco 3D")
+    CharacterFrame:Show()
+    CharacterFrame:ShowSubFrame("PaperDollFrame")
+    local tab = ns.GearTab:Button()
+    check(tab, "aba criada")
+    eq(tab:GetParent(), CharacterFrameModeTabs, "junto das abas laterais")
+    local point, relativeTo, relPoint, x, y = tab:GetPoint(1)
+    eq(relativeTo, CharacterFrameModeTab6, "abaixo da Statistics")
+    eq(relPoint, "BOTTOMLEFT", "ancora embaixo")
+    eq(y, -2, "mesmo espaco das outras")
+    check(tab:IsShown(), "aba visivel")
+    -- Abrir pela aba: esconde o painel ativo e desmarca as outras abas
+    H.script(tab, "OnClick")
+    check(ns.GearTab:IsOpen(), "planejador aberto")
+    check(GearWindow:IsShown(), "conteudo visivel")
+    eq(GearWindow:Parts().frame:GetParent(), ns.GearTab:Host(), "conteudo dentro da janela de personagem")
+    check(ns.GearTab:Host():GetFrameLevel() < CharacterFrame.PortraitContainer:GetFrameLevel(), "abaixo do retrato da classe")
+    check(ns.GearTab:Host():GetFrameLevel() > CharacterModelScene:GetFrameLevel(), "acima dos paineis")
+    check(not PaperDollFrame:IsShown(), "painel de personagem escondido")
+    check(not CharacterFrameModeTab1:IsChecked(), "outras abas desmarcadas")
+    check(tab.SelectedTexture:IsShown(), "nossa aba marcada")
+    check(not CharacterFrameRightPaneToggleButton:IsShown(), "botao de recolher escondido")
+    check(not CharacterStatsPaneScrollBox:IsShown(), "lista de atributos da aba de personagem escondida")
+    check(not PaperDollSidebarTabs:IsShown(), "icones do painel direito escondidos")
+    -- Disposicao como na aba de personagem: 43 px entre espacos; pulsos na 8a posicao
+    local function Y(slotID) return select(5, GearWindow:Parts().buttons[slotID]:GetPoint(1)) end
+    eq(Y(1), -48, "cabeca no topo")
+    eq(Y(2) - Y(1), -43, "espacos proximos")
+    eq(Y(9), -48 - 7 * 43, "pulsos na mesma altura da aba de personagem")
+    eq(Y(14), Y(9), "berloque 2 alinhado com os pulsos")
+    check(Y(16) < Y(9) - 38, "armas abaixo das colunas")
+    -- Outra aba: fecha o planejador e mostra o painel pedido
+    CharacterFrame:OnModeTabClicked(CharacterFrameModeTab2)
+    check(not ns.GearTab:IsOpen(), "fechou ao trocar de aba")
+    check(not GearWindow:IsShown(), "conteudo escondido")
+    check(ReputationFrame:IsShown(), "reputacao aberta")
+    check(not tab.SelectedTexture:IsShown(), "nossa aba desmarcada")
+    check(not CharacterStatsPaneScrollBox:IsShown(), "atributos continuam fora em outra aba")
+    -- Voltar para a aba ativa antes (personagem) mesmo sendo o painel "ativo"
+    H.script(tab, "OnClick")
+    CharacterFrame:ShowSubFrame("ReputationFrame")
+    check(ReputationFrame:IsShown() and not GearWindow:IsShown(), "troca pelo ShowSubFrame")
+    -- Fechar a janela de personagem devolve o painel anterior
+    CharacterFrame:ShowSubFrame("PaperDollFrame")
+    H.script(tab, "OnClick")
+    CharacterFrame:Hide()
+    check(not ns.GearTab:IsOpen(), "fechou com a janela")
+    check(PaperDollFrame:IsShown(), "painel de personagem devolvido")
+    check(CharacterFrameModeTab1:IsChecked(), "aba de personagem marcada de novo")
+    check(CharacterStatsPaneScrollBox:IsShown(), "atributos de volta na aba de personagem")
+    check(PaperDollSidebarTabs:IsShown(), "icones de volta na aba de personagem")
+    check(CharacterFrameRightPaneToggleButton:IsShown(), "botao de recolher de volta")
+    -- /wu gear abre a janela de personagem ja na aba
+    SlashCmdList.WOWUTILITIES("gear")
+    check(CharacterFrame:IsShown(), "/wu gear abriu a janela de personagem")
+    check(ns.GearTab:IsOpen(), "/wu gear abriu a aba")
+    SlashCmdList.WOWUTILITIES("gear")
+    check(not ns.GearTab:IsOpen(), "/wu gear de novo fecha")
+    check(PaperDollFrame:IsShown(), "e volta ao personagem")
+    -- /bis faz o mesmo que /wu gear
+    eq(SLASH_WOWUTILITIESBIS1, "/bis", "comando /bis registrado")
+    SlashCmdList.WOWUTILITIESBIS("")
+    check(ns.GearTab:IsOpen(), "/bis abre a aba")
+    SlashCmdList.WOWUTILITIESBIS("")
+    check(not ns.GearTab:IsOpen(), "/bis de novo fecha")
+end)
+
+test("gear: opcoes da aba e do planejador (sem aba abre em janela propria)", function()
+    ResetGear()
+    local tab = ns.GearTab:Button()
     ns.Config:Set("gear.characterButton", false)
-    check(not charButton:IsShown(), "botao escondido pela opcao")
+    check(not tab:IsShown(), "aba escondida pela opcao")
+    GearWindow:Show()
+    check(GearWindow:IsShown(), "abriu mesmo sem a aba")
+    check(GearWindow:Parts().window and GearWindow:Parts().window:IsShown(), "em janela propria")
+    eq(GearWindow:Parts().frame:GetParent(), GearWindow:Parts().window, "conteudo na janela propria")
+    GearWindow:Hide()
     ns.Config:Set("gear.characterButton", true)
-    H.script(charButton, "OnClick")
-    check(GearWindow:IsShown(), "botao abre a janela")
+    check(tab:IsShown(), "aba de volta")
+    GearWindow:Show()
+    check(ns.GearTab:IsOpen(), "volta a abrir na aba")
     ns.Config:Set("gear.enabled", false)
-    check(not GearWindow:IsShown(), "desligar fecha a janela")
-    check(not charButton:IsShown(), "desligar esconde o botao")
+    check(not GearWindow:IsShown(), "desligar fecha o planejador")
+    check(not tab:IsShown(), "desligar esconde a aba")
     local mark = #H.printed
     GearWindow:Show()
     check(not GearWindow:IsShown(), "desligado nao abre")
@@ -2594,7 +2737,7 @@ test("gear: soma dos atributos do plano e diferenca para o equipado", function()
     for _, row in ipairs(rows) do check(row.key ~= "ITEM_MOD_DAMAGE_PER_SECOND_SHORT", "dps fora da soma") end
     -- Painel
     GearWindow:Show()
-    ns.GearStatsPanel:Toggle(GearWindow:Parts().frame)
+    GearWindow:ToggleStats()
     check(ns.GearStatsPanel:IsShown(), "painel aberto")
     local lines = ns.GearStatsPanel:Lines()
     eq(lines[1].label, "Strength", "linha da forca")
@@ -2606,7 +2749,7 @@ test("gear: soma dos atributos do plano e diferenca para o equipado", function()
     GearPlan:Clear(1); GearPlan:Clear(5); GearPlan:Clear(16)
     ns.GearStatsPanel:Refresh()
     eq(ns.GearStatsPanel:Lines()[1].value, "0 |cffff5050(-15)|r", "plano vazio mostra a perda")
-    ns.GearStatsPanel:Toggle(GearWindow:Parts().frame)
+    GearWindow:ToggleStats()
     check(not ns.GearStatsPanel:IsShown(), "painel fechado")
     GearWindow:Hide()
 end)
@@ -2941,6 +3084,9 @@ test("debug: /wu debug charframe descreve abas e paineis da janela de personagem
     has(text, "ToggleCharacter", "funcoes de troca")
     has(text, "ModeTab1 scripts: OnMouseDown=no, OnMouseUp=yes", "scripts da aba lateral")
     has(text, "ModeTab1 data: Icon=Texture", "campos da aba lateral")
+    has(text, "== 3D model scenes ==", "secao do boneco 3D")
+    has(text, "CharacterModelScene: Frame", "cena da janela de personagem")
+    has(text, "template ModelSceneMixinTemplate:", "teste de template de cena")
     check(not text:find("section error", 1, true), "secoes sem erro")
 end)
 

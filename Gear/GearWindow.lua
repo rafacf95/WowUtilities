@@ -1,9 +1,16 @@
 -- ============================================================
 --  GearWindow.lua
---  Janela do planejador de equipamento (/wu gear e botão na janela de
---  personagem): espaços na disposição da janela de personagem, boneco 3D
---  vestindo o plano, seletor de planos (novo/renomear/excluir), caixa
---  "ID ou link do item" e resumo (item level médio, quantos já tem).
+--  Conteúdo do planejador de equipamento, montado num quadro de 631x464
+--  com a disposição da janela de personagem:
+--    esquerda (398 px): espaços em duas colunas, boneco 3D no meio, armas
+--                       embaixo e o resumo (item level médio, quantos tem);
+--    direita (233 px):  plano (seletor, novo, renomear, excluir), caixa
+--                       "ID ou link do item", mensagens, detalhes do espaço
+--                       selecionado (origem, chain, nota) ou os atributos,
+--                       e os botões Atributos / Exportar / Importar.
+--  Onde aparece: na aba "Planejador" da janela de personagem (GearTab); com
+--  a opção da aba desligada, ou num cliente sem as abas laterais, numa
+--  janela própria (reserva).
 --  Como pôr um item: arrastar para o espaço; selecionar o espaço e dar
 --  Shift+clique num link; ou digitar o ID / colar o link na caixa.
 --  Dados e regras ficam em GearPlan/GearSlots/GearItems/GearOwnership;
@@ -19,22 +26,41 @@ ns.GearWindow = Window
 local W, Skin = ns.Widgets, ns.Skin
 local Slots, Plan, Items, Ownership = ns.GearSlots, ns.GearPlan, ns.GearItems, ns.GearOwnership
 
-local WIDTH, HEIGHT = 600, 760
-local SIDE = 22            -- margem lateral das colunas
-local TOP = -80            -- topo das colunas de espaços
-local COLUMN_HEIGHT = 8 * (ns.GearSlotButton.SIZE + 8) - 8
+local CONTENT_W, CONTENT_H = 631, 464
+local LEFT_W = 398             -- largura da parte esquerda (como a da janela de personagem)
+local RIGHT_X, RIGHT_W = 408, 213 -- coluna da direita (margem interna de 10)
+-- Espaços como na aba de personagem: 8 posições por coluna, 43 px entre elas; a coluna
+-- esquerda deixa vazias as posições da camisa e do tabardo (6 e 7), então os pulsos ficam
+-- na mesma altura de lá. O topo fica abaixo do retrato da janela.
+local PAD, TOP = 20, -48 -- 20 px da borda, como na aba de personagem
+local SLOT = ns.GearSlotButton.SIZE
+local STEP = 43
+local COLUMN_HEIGHT = 7 * STEP + SLOT
+local LEFT_POSITIONS = { 1, 2, 3, 4, 5, 8 } -- cabeça, pescoço, ombros, costas, peito, pulsos
+local MODEL_GAP = 2      -- folga entre o boneco e as colunas
+local MODEL_ZOOM = 0.85  -- câmera um pouco mais perto (boneco maior; só no DressUpModel)
+-- Cena 3D da janela de personagem (/wu debug charframe): o ator gira por SetYaw, sem a
+-- animação de virar o corpo que o DressUpModel faz no Forever.
+local CHARACTER_SCENE_ID = 595
+local SCENE_TEMPLATE = "NonInteractableModelSceneMixinTemplate"
+local REDRESS_SECONDS = 0.3 -- o modelo carrega depois de SetModelByUnit: veste de novo um instante depois
+local ROTATE_SPEED = 0.01
 local COALESCE_SECONDS = 0.1
 local NAME_POPUP, DELETE_POPUP = "WOWUTILITIES_GEAR_PLAN_NAME", "WOWUTILITIES_GEAR_PLAN_DELETE"
 local NOTE_POPUP = "WOWUTILITIES_GEAR_NOTE"
 local IMPORT_POPUP = "WOWUTILITIES_GEAR_IMPORT"
 local ITEM_EVENTS = { "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }
 
-local frame, model, dropdown, input, status, summary, details, charButton
+local content, window -- quadro do conteúdo; janela própria (reserva)
+local model, scene, actor -- boneco: cena com ator (como a janela de personagem) ou DressUpModel (reserva)
+local dropdown, input, status, summary, details, detailsScroll, detailsChild, statsArea
 local buttons = {}   -- [slotID] = botão
 local selected       -- slotID selecionado (ou nil)
 local queued = false
 
 local function Enabled() return ns.Config:Get("gear.enabled") == true end
+
+local function Visible() return content ~= nil and content:IsVisible() end
 
 local function Say(text)
     print("|cff66ccffWowUtilities|r: " .. text)
@@ -50,17 +76,25 @@ end
 -- Seleção e entrada de itens
 -- ----------------------------------------------------------------
 
---- Origem do item do espaço selecionado, por extenso, na área de detalhes.
+--- Origem do item do espaço selecionado, por extenso, na área de detalhes
+--- (sem seleção: as instruções de uso).
 local function UpdateDetails()
     if not details then return end
     local entry = selected and Plan:Get(selected)
-    if not entry then details:SetText("") return end
-    local info = Items:Info(entry.id, entry.link)
-    local lines = ns.GearItemSources:Lines(entry.id, { fullChain = true })
-    local text = string.format(L["Where to get %s:"], info.name or ("#" .. entry.id)) .. "\n"
-        .. (#lines > 0 and table.concat(lines, "\n") or L["Unknown source."])
-    if entry.note then text = text .. "\n" .. string.format(L["Note: %s"], entry.note) end
+    local text
+    if not entry then
+        text = L["Drag items onto the slots, or select a slot and Shift+click an item link. Right-click a slot for options."]
+    else
+        local info = Items:Info(entry.id, entry.link)
+        local lines = ns.GearItemSources:Lines(entry.id, { fullChain = true })
+        text = string.format(L["Where to get %s:"], info.name or ("#" .. entry.id)) .. "\n"
+            .. (#lines > 0 and table.concat(lines, "\n") or L["Unknown source."])
+        if entry.note then text = text .. "\n" .. string.format(L["Note: %s"], entry.note) end
+    end
     details:SetText(text)
+    -- Altura do conteúdo da rolagem acompanha o texto
+    local height = ns.SafeCall(details.GetStringHeight, details)
+    if detailsChild then detailsChild:SetHeight(math.max((type(height) == "number" and height or 0) + 8, 20)) end
 end
 
 local function Select(slotID)
@@ -79,7 +113,7 @@ local REASONS = {
 }
 
 --- Põe no plano o item de `text` (ID ou link), no espaço `slotID` ou no escolhido pelo tipo.
---- Devolve o espaço usado ou nil (e mostra o motivo na janela).
+--- Devolve o espaço usado ou nil (e mostra o motivo).
 function Window:AddItem(text, slotID)
     local id, link = Items:Parse(text)
     if not id then
@@ -137,10 +171,10 @@ local ACTIONS = {
     end,
 }
 
---- Shift+clique num link com a janela aberta: vai para a caixa (se ela tem o foco)
+--- Shift+clique num link com o planejador visível: vai para a caixa (se ela tem o foco)
 --- ou direto para o espaço selecionado.
 local function OnInsertLink(link)
-    if not (frame and frame:IsShown()) or type(link) ~= "string" or not link:find("|Hitem:", 1, true) then return end
+    if not Visible() or type(link) ~= "string" or not link:find("|Hitem:", 1, true) then return end
     if input and input:HasFocus() then
         input:SetText(link)
     elseif selected then
@@ -152,17 +186,35 @@ end
 -- Desenho
 -- ----------------------------------------------------------------
 
-local function TryOnPlan()
-    if not model then return end
-    pcall(function()
-        model:SetUnit("player")
-        model:Undress()
-        local plan = Plan:Active()
-        for _, slot in ipairs(Slots:All()) do
-            local entry = plan and plan.items[slot.id]
-            if entry then model:TryOn(entry.link or ("item:" .. entry.id)) end
+--- Itens do plano para vestir ("item:<id>" quando não há link).
+local function PlanLinks()
+    local links, plan = {}, Plan:Active()
+    for _, slot in ipairs(Slots:All()) do
+        local entry = plan and plan.items[slot.id]
+        if entry then links[#links + 1] = entry.link or ("item:" .. entry.id) end
+    end
+    return links
+end
+
+local function WearOn(target)
+    pcall(target.Undress, target)
+    for _, link in ipairs(PlanLinks()) do pcall(target.TryOn, target, link) end
+end
+
+--- Veste o plano no boneco. reload = carregar o personagem de novo (só ao abrir:
+--- nas mudanças do plano só troca a roupa, sem desfazer o giro).
+local function TryOnPlan(reload)
+    if actor then
+        if reload then
+            pcall(actor.SetModelByUnit, actor, "player", false, false)
+            if type(actor.SetSheathed) == "function" then pcall(actor.SetSheathed, actor, false) end
         end
-    end)
+        WearOn(actor)
+        if C_Timer and C_Timer.After then C_Timer.After(REDRESS_SECONDS, function() if actor then WearOn(actor) end end) end
+    elseif model then
+        pcall(model.SetUnit, model, "player")
+        WearOn(model)
+    end
 end
 
 local function Summary(plan)
@@ -187,7 +239,7 @@ end
 
 function Window:Refresh()
     queued = false
-    if not frame then return end
+    if not content then return end
     local plan = Plan:Active()
     for _, slot in ipairs(Slots:All()) do
         local entry = plan and plan.items[slot.id]
@@ -201,13 +253,13 @@ function Window:Refresh()
 end
 
 local function Queue()
-    if queued or not (frame and frame:IsShown()) then return end
+    if queued or not Visible() then return end
     queued = true
     if C_Timer and C_Timer.After then C_Timer.After(COALESCE_SECONDS, function() Window:Refresh() end) else Window:Refresh() end
 end
 
 -- ----------------------------------------------------------------
--- Popups (nome do plano, excluir)
+-- Popups (nome do plano, nota, importar, excluir)
 -- ----------------------------------------------------------------
 
 local function EditBoxOf(dialog)
@@ -224,11 +276,10 @@ local function AcceptName(dialog, data)
     if box and data and data.onAccept then data.onAccept(box:GetText()) end
 end
 
-local function RegisterPopups()
-    if type(StaticPopupDialogs) ~= "table" or StaticPopupDialogs[NAME_POPUP] then return end
-    StaticPopupDialogs[NAME_POPUP] = {
-        text = "%s", button1 = OKAY or "OK", button2 = CANCEL or "Cancel",
-        hasEditBox = 1, maxLetters = 40,
+local function TextPopup(button1, maxLetters)
+    return {
+        text = "%s", button1 = button1, button2 = CANCEL or "Cancel",
+        hasEditBox = 1, maxLetters = maxLetters,
         OnShow = function(dialog, data)
             local box = EditBoxOf(dialog)
             if box then box:SetText(data and data.initial or ""); box:SetFocus() end
@@ -242,24 +293,13 @@ local function RegisterPopups()
         EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
         timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
     }
-    StaticPopupDialogs[NOTE_POPUP] = {
-        text = "%s", button1 = OKAY or "OK", button2 = CANCEL or "Cancel",
-        hasEditBox = 1, maxLetters = 200,
-        OnShow = StaticPopupDialogs[NAME_POPUP].OnShow,
-        OnAccept = AcceptName,
-        EditBoxOnEnterPressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEnterPressed,
-        EditBoxOnEscapePressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEscapePressed,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-    }
-    StaticPopupDialogs[IMPORT_POPUP] = {
-        text = "%s", button1 = L["Import"], button2 = CANCEL or "Cancel",
-        hasEditBox = 1, maxLetters = 4000,
-        OnShow = StaticPopupDialogs[NAME_POPUP].OnShow,
-        OnAccept = AcceptName,
-        EditBoxOnEnterPressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEnterPressed,
-        EditBoxOnEscapePressed = StaticPopupDialogs[NAME_POPUP].EditBoxOnEscapePressed,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-    }
+end
+
+local function RegisterPopups()
+    if type(StaticPopupDialogs) ~= "table" or StaticPopupDialogs[NAME_POPUP] then return end
+    StaticPopupDialogs[NAME_POPUP] = TextPopup(OKAY or "OK", 40)
+    StaticPopupDialogs[NOTE_POPUP] = TextPopup(OKAY or "OK", 200)
+    StaticPopupDialogs[IMPORT_POPUP] = TextPopup(L["Import"], 4000)
     StaticPopupDialogs[DELETE_POPUP] = {
         text = L["Delete the plan \"%s\"?"], button1 = L["Delete"], button2 = CANCEL or "Cancel",
         OnAccept = function(_, data) if data and data.onAccept then data.onAccept() end end,
@@ -267,21 +307,21 @@ local function RegisterPopups()
     }
 end
 
-local function AskName(title, initial, onAccept)
+local function AskText(which, title, initial, onAccept)
     RegisterPopups()
     if type(StaticPopup_Show) ~= "function" then return end
-    StaticPopup_Show(NAME_POPUP, title, nil, { initial = initial, onAccept = onAccept })
+    StaticPopup_Show(which, title, nil, { initial = initial, onAccept = onAccept })
 end
 
 function Window:NewPlan()
-    AskName(L["Name of the new plan:"], "", function(name)
+    AskText(NAME_POPUP, L["Name of the new plan:"], "", function(name)
         if not Plan:Create(name) then SetStatus(L["Type a name for the plan."], true) end
     end)
 end
 
 function Window:RenamePlan()
     local plan = Plan:Active()
-    AskName(L["New name of the plan:"], plan and plan.name or "", function(name)
+    AskText(NAME_POPUP, L["New name of the plan:"], plan and plan.name or "", function(name)
         if not Plan:Rename(Plan:ActiveIndex(), name) then SetStatus(L["Type a name for the plan."], true) end
     end)
 end
@@ -290,11 +330,9 @@ end
 function Window:EditNote(slotID)
     local entry = Plan:Get(slotID)
     if not entry then return end
-    RegisterPopups()
-    if type(StaticPopup_Show) ~= "function" then return end
     local slot = Slots:Get(slotID)
-    StaticPopup_Show(NOTE_POPUP, string.format(L["Note for %s (empty deletes):"], slot and slot.label or "?"), nil,
-        { initial = entry.note or "", onAccept = function(text) Plan:SetNote(slotID, text) end })
+    AskText(NOTE_POPUP, string.format(L["Note for %s (empty deletes):"], slot and slot.label or "?"), entry.note or "",
+        function(text) Plan:SetNote(slotID, text) end)
 end
 
 --- Código do plano ativo numa caixa de texto já selecionada (Ctrl+C).
@@ -316,10 +354,8 @@ function Window:ImportText(text)
 end
 
 function Window:ImportPlan()
-    RegisterPopups()
-    if type(StaticPopup_Show) ~= "function" then return end
-    StaticPopup_Show(IMPORT_POPUP, L["Paste a plan code, or item IDs or links separated by spaces:"], nil,
-        { initial = "", onAccept = function(text) Window:ImportText(text) end })
+    AskText(IMPORT_POPUP, L["Paste a plan code, or item IDs or links separated by spaces:"], "",
+        function(text) Window:ImportText(text) end)
 end
 
 function Window:DeletePlan()
@@ -333,25 +369,17 @@ function Window:DeletePlan()
     StaticPopup_Show(DELETE_POPUP, plan.name, nil, { onAccept = function() Plan:Delete(index) end })
 end
 
--- ----------------------------------------------------------------
--- Montagem
--- ----------------------------------------------------------------
-
-local function SavePosition()
-    if not (ns.db and ns.db.ui) then return end
-    local point, _, relPoint, x, y = frame:GetPoint(1)
-    if point then ns.db.ui.gearWindow = { point = point, relPoint = relPoint, x = x, y = y } end
+--- Alterna a coluna da direita entre os detalhes do espaço e a soma de atributos.
+function Window:ToggleStats()
+    if not statsArea then return end
+    ns.GearStatsPanel:Toggle(statsArea)
+    local showing = ns.GearStatsPanel:IsShown()
+    if showing then detailsScroll:Hide() else detailsScroll:Show() end
 end
 
-local function RestorePosition()
-    frame:ClearAllPoints()
-    local saved = ns.db and ns.db.ui and ns.db.ui.gearWindow
-    if saved and saved.point then
-        frame:SetPoint(saved.point, UIParent, saved.relPoint or saved.point, saved.x or 0, saved.y or 0)
-    else
-        frame:SetPoint("CENTER")
-    end
-end
+-- ----------------------------------------------------------------
+-- Montagem do conteúdo
+-- ----------------------------------------------------------------
 
 local function PlanItems()
     local list = {}
@@ -359,130 +387,190 @@ local function PlanItems()
     return list
 end
 
+--- Cena igual à da janela de personagem, com o ator do jogador (nil se o cliente não tiver).
+local function CreateScene()
+    local ok, created = pcall(CreateFrame, "ModelScene", nil, content, SCENE_TEMPLATE)
+    if not ok or type(created) ~= "table" or type(created.TransitionToModelSceneID) ~= "function" then return nil end
+    pcall(created.TransitionToModelSceneID, created, CHARACTER_SCENE_ID,
+        rawget(_G, "CAMERA_TRANSITION_TYPE_IMMEDIATE") or 1, rawget(_G, "CAMERA_MODIFICATION_TYPE_DISCARD") or 1, true)
+    local player = ns.SafeCall(created.GetPlayerActor, created)
+    if type(player) ~= "table" or type(player.TryOn) ~= "function" or type(player.SetYaw) ~= "function" then
+        created:Hide()
+        return nil
+    end
+    return created, player
+end
+
 local function BuildModel()
-    local ok, created = pcall(CreateFrame, "DressUpModel", nil, frame)
-    if not ok or type(created) ~= "table" then return end
-    model = created
-    model:SetPoint("TOPLEFT", SIDE + ns.GearSlotButton.SIZE + 18, TOP)
-    model:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(SIDE + ns.GearSlotButton.SIZE + 18), TOP - COLUMN_HEIGHT)
-    -- Girar arrastando com o mouse
+    scene, actor = CreateScene()
+    local view = scene
+    if not view then
+        local ok, created = pcall(CreateFrame, "DressUpModel", nil, content)
+        if not ok or type(created) ~= "table" then return end
+        model, view = created, created
+        if type(model.SetCamDistanceScale) == "function" then pcall(model.SetCamDistanceScale, model, MODEL_ZOOM) end
+    end
+    -- Ocupa todo o espaço entre as colunas, do alto da janela até as armas
+    view:SetPoint("TOPLEFT", content, "TOPLEFT", PAD + SLOT + MODEL_GAP, -4)
+    view:SetPoint("BOTTOMRIGHT", content, "TOPLEFT", LEFT_W - PAD - SLOT - MODEL_GAP, TOP - COLUMN_HEIGHT)
+    -- Girar arrastando com o mouse (na cena só muda o ângulo do ator, sem animação)
     local rotation, lastX = 0, nil
-    model:EnableMouse(true)
-    model:SetScript("OnMouseDown", function() lastX = ns.SafeCall(GetCursorPosition) end)
-    model:SetScript("OnMouseUp", function() lastX = nil end)
-    model:SetScript("OnUpdate", function(self)
+    view:EnableMouse(true)
+    view:SetScript("OnMouseDown", function() lastX = ns.SafeCall(GetCursorPosition) end)
+    view:SetScript("OnMouseUp", function() lastX = nil end)
+    view:SetScript("OnUpdate", function(self)
         if not lastX then return end
         local x = ns.SafeCall(GetCursorPosition)
         if type(x) ~= "number" then return end
-        rotation = rotation + (x - lastX) * 0.01
+        local delta = (x - lastX) * ROTATE_SPEED
         lastX = x
-        pcall(self.SetRotation, self, rotation)
+        if actor then
+            local yaw = ns.SafeCall(actor.GetYaw, actor)
+            pcall(actor.SetYaw, actor, (type(yaw) == "number" and yaw or 0) + delta)
+        else
+            rotation = rotation + delta
+            pcall(self.SetRotation, self, rotation)
+        end
     end)
 end
 
 local function BuildSlots()
-    local size = ns.GearSlotButton.SIZE
     local left, right, bottom = Slots:Column("left"), Slots:Column("right"), Slots:Column("bottom")
-    local leftStep = (COLUMN_HEIGHT - size) / math.max(#left - 1, 1)
-    local rightStep = (COLUMN_HEIGHT - size) / math.max(#right - 1, 1)
     for i, slot in ipairs(left) do
-        local b = ns.GearSlotButton:Create(frame, slot, ACTIONS)
-        b:SetPoint("TOPLEFT", SIDE, TOP - (i - 1) * leftStep)
+        local b = ns.GearSlotButton:Create(content, slot, ACTIONS)
+        local position = LEFT_POSITIONS[i] or i
+        b:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, TOP - (position - 1) * STEP)
         buttons[slot.id] = b
     end
     for i, slot in ipairs(right) do
-        local b = ns.GearSlotButton:Create(frame, slot, ACTIONS)
-        b:SetPoint("TOPRIGHT", -SIDE, TOP - (i - 1) * rightStep)
+        local b = ns.GearSlotButton:Create(content, slot, ACTIONS)
+        b:SetPoint("TOPLEFT", content, "TOPLEFT", LEFT_W - PAD - SLOT, TOP - (i - 1) * STEP)
         buttons[slot.id] = b
     end
-    local spacing = size + 12
-    local startX = -((#bottom - 1) * spacing) / 2
+    local spacing = SLOT + 6
+    local startX = LEFT_W / 2 - SLOT / 2 - ((#bottom - 1) * spacing) / 2
     for i, slot in ipairs(bottom) do
-        local b = ns.GearSlotButton:Create(frame, slot, ACTIONS)
-        b:SetPoint("TOP", frame, "TOP", startX + (i - 1) * spacing, TOP - COLUMN_HEIGHT - 14)
+        local b = ns.GearSlotButton:Create(content, slot, ACTIONS)
+        b:SetPoint("TOPLEFT", content, "TOPLEFT", startX + (i - 1) * spacing, TOP - COLUMN_HEIGHT - 8)
         buttons[slot.id] = b
+    end
+    summary = Skin.Text(content, "", "GameFontHighlightSmall")
+    summary:SetPoint("BOTTOM", content, "BOTTOMLEFT", LEFT_W / 2, 6)
+end
+
+--- Botões em fileira ocupando a largura da coluna da direita.
+local function Row(specs, y)
+    local width = math.floor((RIGHT_W - 3 * (#specs - 1)) / #specs)
+    for i, spec in ipairs(specs) do
+        local b = W.Button(content, spec[1], width, spec[2])
+        b:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X + (i - 1) * (width + 3), y)
     end
 end
 
-local function BuildTop()
-    local label = Skin.Text(frame, L["Plan:"], "GameFontNormal")
-    label:SetPoint("TOPLEFT", SIDE, -42)
-    dropdown = Skin.Dropdown(frame, PlanItems, function() return Plan:ActiveIndex() end,
-        function(index) Plan:Select(index) end, 190)
-    dropdown:SetPoint("LEFT", label, "RIGHT", 10, 0)
-    local new = W.Button(frame, L["New"], 80, function() Window:NewPlan() end)
-    new:SetPoint("LEFT", dropdown, "RIGHT", 10, 0)
-    local rename = W.Button(frame, L["Rename"], 90, function() Window:RenamePlan() end)
-    rename:SetPoint("LEFT", new, "RIGHT", 4, 0)
-    local delete = W.Button(frame, L["Delete"], 80, function() Window:DeletePlan() end)
-    delete:SetPoint("LEFT", rename, "RIGHT", 4, 0)
-end
+local function BuildRight()
+    local label = Skin.Text(content, L["Plan:"], "GameFontNormal")
+    label:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X, -12)
+    dropdown = Skin.Dropdown(content, PlanItems, function() return Plan:ActiveIndex() end,
+        function(index) Plan:Select(index) end, RIGHT_W)
+    dropdown:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X, -30)
+    Row({ { L["New"], function() Window:NewPlan() end },
+          { L["Rename"], function() Window:RenamePlan() end },
+          { L["Delete"], function() Window:DeletePlan() end } }, -60)
 
-local function BuildInput()
-    local y = TOP - COLUMN_HEIGHT - 14 - ns.GearSlotButton.SIZE - 22
-    local label = Skin.Text(frame, L["Item ID or link:"], "GameFontNormal")
-    label:SetPoint("TOPLEFT", SIDE, y - 4)
-    input = CreateFrame("EditBox", "WowUtilitiesGearItemInput", frame, "InputBoxTemplate")
-    input:SetSize(200, 22)
+    local itemLabel = Skin.Text(content, L["Item ID or link:"], "GameFontNormal")
+    itemLabel:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X, -94)
+    input = CreateFrame("EditBox", "WowUtilitiesGearItemInput", content, "InputBoxTemplate")
+    input:SetSize(RIGHT_W - 78, 22)
     input:SetAutoFocus(false)
-    input:SetPoint("LEFT", label, "RIGHT", 12, 0)
+    input:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X + 6, -110)
     input:SetScript("OnEnterPressed", function(self) Window:AddItem(self:GetText(), selected) end)
     input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    local add = W.Button(frame, L["Add"], 90, function() Window:AddItem(input:GetText(), selected) end)
-    add:SetPoint("LEFT", input, "RIGHT", 10, 0)
+    local add = W.Button(content, L["Add"], 70, function() Window:AddItem(input:GetText(), selected) end)
+    add:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X + RIGHT_W - 70, -110)
 
-    status = Skin.Text(frame, "", "GameFontHighlightSmall")
-    status:SetPoint("TOPLEFT", SIDE, y - 34)
-    status:SetPoint("RIGHT", frame, "RIGHT", -SIDE, 0)
+    status = Skin.Text(content, "", "GameFontHighlightSmall")
+    status:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X, -138)
+    status:SetWidth(RIGHT_W)
     status:SetJustifyH("LEFT")
 
-    local hint = Skin.Text(frame, L["Drag items onto the slots, or select a slot and Shift+click an item link. Right-click a slot for options."], "GameFontDisableSmall")
-    hint:SetPoint("TOPLEFT", SIDE, y - 54)
-    hint:SetPoint("RIGHT", frame, "RIGHT", -SIDE, 0)
-    hint:SetJustifyH("LEFT")
-
-    details = Skin.Text(frame, "", "GameFontHighlightSmall")
-    details:SetPoint("TOPLEFT", SIDE, y - 80)
-    details:SetPoint("RIGHT", frame, "RIGHT", -SIDE, 0)
+    -- Área de detalhes (com rolagem) e, no mesmo lugar, a soma de atributos
+    statsArea = CreateFrame("Frame", nil, content)
+    statsArea:SetPoint("TOPLEFT", content, "TOPLEFT", RIGHT_X, -172)
+    statsArea:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -10, 44)
+    detailsScroll, detailsChild = Skin.Scroll(content, RIGHT_W - 18)
+    detailsScroll:SetPoint("TOPLEFT", statsArea, "TOPLEFT", 0, 0)
+    detailsScroll:SetPoint("BOTTOMRIGHT", statsArea, "BOTTOMRIGHT", -18, 0)
+    details = Skin.Text(detailsChild, "", "GameFontHighlightSmall")
+    details:SetPoint("TOPLEFT", detailsChild, "TOPLEFT", 0, 0)
+    details:SetWidth(RIGHT_W - 22)
     details:SetJustifyH("LEFT")
     details:SetJustifyV("TOP")
 
-    summary = Skin.Text(frame, "", "GameFontHighlight")
-    summary:SetPoint("BOTTOMLEFT", SIDE, 48)
-
-    local import = W.Button(frame, L["Import"], 96, function() Window:ImportPlan() end)
-    import:SetPoint("BOTTOMRIGHT", -SIDE, 14)
-    local export = W.Button(frame, L["Export"], 96, function() Window:ExportPlan() end)
-    export:SetPoint("RIGHT", import, "LEFT", -4, 0)
-    local stats = W.Button(frame, L["Stats"], 110, function() ns.GearStatsPanel:Toggle(frame) end)
-    stats:SetPoint("RIGHT", export, "LEFT", -4, 0)
+    Row({ { L["Stats"], function() Window:ToggleStats() end },
+          { L["Export"], function() Window:ExportPlan() end },
+          { L["Import"], function() Window:ImportPlan() end } }, -(CONTENT_H - 36))
 end
 
-local function Build()
-    frame = Skin.Window("WowUtilitiesGearWindow", L["Gear planner"], WIDTH, HEIGHT)
-    frame:SetFrameStrata("HIGH")
-    frame:SetMovable(true)
-    frame:SetClampedToScreen(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); SavePosition() end)
-    frame:Hide()
+local function BuildContent()
+    content = CreateFrame("Frame", "WowUtilitiesGearContent", UIParent)
+    content:SetSize(CONTENT_W, CONTENT_H)
+    content:Hide()
     BuildModel()
     BuildSlots()
-    BuildTop()
-    BuildInput()
+    BuildRight()
     -- O Questie leva alguns segundos para preparar os dados após o login: a cada abertura
     -- as origens são consultadas de novo (nada fica preso a uma consulta feita cedo demais)
-    frame:SetScript("OnShow", function()
+    content:SetScript("OnShow", function()
         ns.GearItemSources:Reset()
         ns.GearQuestChain:Reset()
-        TryOnPlan()
+        TryOnPlan(true)
         Window:Refresh()
     end)
-    frame:SetScript("OnHide", function() Select(nil); SetStatus("") end)
+    content:SetScript("OnHide", function() Select(nil); SetStatus("") end)
+end
+
+-- ----------------------------------------------------------------
+-- Onde o conteúdo aparece: aba da janela de personagem ou janela própria
+-- ----------------------------------------------------------------
+
+local function UseTab()
+    return ns.Config:Get("gear.characterButton") == true and ns.GearTab:Install() and ns.GearTab:Host() ~= nil
+end
+
+local function Attach(parent)
+    content:SetParent(parent)
+    content:ClearAllPoints()
+    if parent == window then
+        content:SetPoint("TOPLEFT", window, "TOPLEFT", 4, -28)
+    else
+        content:SetAllPoints(parent)
+    end
+    content:Show()
+end
+
+local function SavePosition()
+    if not (ns.db and ns.db.ui) then return end
+    local point, _, relPoint, x, y = window:GetPoint(1)
+    if point then ns.db.ui.gearWindow = { point = point, relPoint = relPoint, x = x, y = y } end
+end
+
+local function BuildWindow()
+    window = Skin.Window("WowUtilitiesGearWindow", L["Gear planner"], CONTENT_W + 8, CONTENT_H + 34)
+    window:SetFrameStrata("HIGH")
+    window:SetMovable(true)
+    window:SetClampedToScreen(true)
+    window:EnableMouse(true)
+    window:RegisterForDrag("LeftButton")
+    window:SetScript("OnDragStart", window.StartMoving)
+    window:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); SavePosition() end)
+    local saved = ns.db and ns.db.ui and ns.db.ui.gearWindow
+    if saved and saved.point then
+        window:SetPoint(saved.point, UIParent, saved.relPoint or saved.point, saved.x or 0, saved.y or 0)
+    else
+        window:SetPoint("CENTER")
+    end
+    window:Hide()
     tinsert(UISpecialFrames, "WowUtilitiesGearWindow") -- ESC fecha
-    RestorePosition()
 end
 
 function Window:Show()
@@ -490,78 +578,31 @@ function Window:Show()
         Say(L["The gear planner is turned off. Turn it on in /wu > Gear planner."])
         return
     end
-    if not frame then Build() end
-    frame:Show()
+    if not content then BuildContent() end
+    if UseTab() then
+        if window then window:Hide() end
+        Attach(ns.GearTab:Host())
+        ns.GearTab:Open()
+    else
+        if not window then BuildWindow() end
+        Attach(window)
+        window:Show()
+    end
 end
 
-function Window:Hide() if frame then frame:Hide() end end
-function Window:IsShown() return frame ~= nil and frame:IsShown() end
+function Window:Hide()
+    if ns.GearTab:IsOpen() then ns.GearTab:Close(true) end
+    if window then window:Hide() end
+end
+
+function Window:IsShown() return Visible() end
 function Window:Toggle() if self:IsShown() then self:Hide() else self:Show() end end
 
---- Partes da janela para os testes (nil antes de abrir).
+--- Partes do planejador para os testes (nil antes de abrir).
 function Window:Parts()
-    return { frame = frame, model = model, input = input, status = status, summary = summary, details = details,
-             buttons = buttons, selected = selected, characterButton = charButton }
-end
-
--- ----------------------------------------------------------------
--- Botão na janela de personagem
--- ----------------------------------------------------------------
-
-local function UpdateCharacterButton()
-    if not charButton then return end
-    if Enabled() and ns.Config:Get("gear.characterButton") then charButton:Show() else charButton:Hide() end
-end
-
---- Põe o botão acima de tudo o que cobre a aba de personagem (o boneco 3D e os
---- espaços ganham níveis maiores que o do painel quando a aba abre).
-local function RaiseCharacterButton()
-    if not charButton then return end
-    local level = 0
-    for _, name in ipairs({ "PaperDollFrame", "PaperDollItemsFrame", "CharacterModelScene", "CharacterWristSlot" }) do
-        local frame = rawget(_G, name)
-        if type(frame) == "table" and type(frame.GetFrameLevel) == "function" then
-            local ok, value = pcall(frame.GetFrameLevel, frame)
-            if ok and type(value) == "number" and value > level then level = value end
-        end
-    end
-    charButton:SetFrameLevel(level + 10)
-end
-
-local function BuildCharacterButton()
-    -- Filho do painel da aba de personagem: só aparece nela (não em Reputação, Perícias...)
-    local parent = rawget(_G, "PaperDollFrame")
-    if type(parent) ~= "table" then parent = rawget(_G, "CharacterFrame") end
-    if type(parent) ~= "table" or charButton then return end
-    charButton = CreateFrame("Button", "WowUtilitiesGearCharacterButton", parent)
-    charButton:SetSize(26, 26)
-    -- Abaixo do último espaço da coluna esquerda (pulsos), canto livre da janela.
-    -- A borda direita tem abas no Forever (cobriam o botão).
-    local wrist = rawget(_G, "CharacterWristSlot")
-    if type(wrist) == "table" then
-        charButton:SetPoint("TOPLEFT", wrist, "BOTTOMLEFT", 4, -12)
-    else
-        charButton:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 24, 40)
-    end
-    RaiseCharacterButton()
-    if type(parent.HookScript) == "function" then parent:HookScript("OnShow", RaiseCharacterButton) end
-    charButton:SetScript("OnShow", RaiseCharacterButton)
-    local icon = charButton:CreateTexture(nil, "ARTWORK")
-    icon:SetAllPoints()
-    icon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
-    local highlight = charButton:CreateTexture(nil, "HIGHLIGHT")
-    highlight:SetAllPoints()
-    highlight:SetColorTexture(1, 1, 1, 0.25)
-    charButton:SetScript("OnClick", function() Window:Toggle() end)
-    charButton:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(L["Gear planner"], 1, 1, 1)
-        GameTooltip:AddLine(L["Plan your best in slot gear."], 0.8, 0.8, 0.8)
-        GameTooltip:Show()
-    end)
-    charButton:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    UpdateCharacterButton()
+    return { frame = content, window = window, model = model, scene = scene, actor = actor, input = input,
+             status = status, summary = summary,
+             details = details, buttons = buttons, selected = selected, statsArea = statsArea }
 end
 
 -- ----------------------------------------------------------------
@@ -590,19 +631,28 @@ ns.Bus:Subscribe("READY", function()
     if type(util) == "table" and type(util.InsertLink) == "function" then
         hooksecurefunc(util, "InsertLink", Hooked)
     end
-    BuildCharacterButton()
 end)
 
 ns.Bus:Subscribe("GEAR_PLAN_CHANGED", function()
-    if frame and frame:IsShown() then TryOnPlan() end
+    if Visible() then TryOnPlan() end -- veste de novo com o plano atualizado
     Queue()
 end)
 ns.Bus:Subscribe("GEAR_OWNERSHIP_CHANGED", Queue)
 ns.Bus:Subscribe("GEAR_SOURCES_CHANGED", Queue)
+-- Fechar a aba (outra aba escolhida ou janela fechada) esconde o conteúdo
+ns.Bus:Subscribe("GEAR_TAB_CLOSED", function()
+    if content and content:GetParent() == ns.GearTab:Host() then content:Hide() end
+end)
 ns.Bus:Subscribe("CONFIG_CHANGED", function(path)
     if type(path) ~= "string" or not (path == "gear" or path:find("^gear%.")) then return end
-    UpdateCharacterButton()
     if not Enabled() then Window:Hide() end
 end)
 
 ns.Commands:Register("gear", function() Window:Toggle() end, L["opens the gear planner"])
+
+-- Atalho /bis: o mesmo que /wu gear. Se outro addon já usa /bis, o dele continua valendo
+-- (não sobrescreve um comando existente).
+if not (rawget(_G, "SlashCmdList") and rawget(_G, "hash_SlashCmdList") and hash_SlashCmdList["/BIS"]) then
+    SLASH_WOWUTILITIESBIS1 = "/bis"
+    SlashCmdList["WOWUTILITIESBIS"] = function() Window:Toggle() end
+end

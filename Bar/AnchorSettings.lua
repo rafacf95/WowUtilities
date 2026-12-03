@@ -18,7 +18,7 @@ local NONE = "none"
 local OFFSET_LIMIT = 400
 local MENU_HEIGHT = 240 -- altura (px) do menu de alvos; passando disso, rola
 
---- ctx = { store, place(layout), layout(), exclude() -> {frame=true}, refresh() }
+--- ctx = { store, place(layout), layout(), exclude() -> {frame=true}, refresh(), includeOwn }
 --- Devolve a lista de opções (ou nil se a biblioteca não tiver os tipos necessários).
 function AnchorSettings:Build(lib, ctx)
     local types = lib.SettingType
@@ -38,7 +38,7 @@ function AnchorSettings:Build(lib, ctx)
     -- A lista é montada a cada abertura do menu: frames de outros addons podem chegar depois
     local function TargetValues()
         local values = { { text = L["None"], value = NONE } }
-        for _, target in ipairs(Anchoring:Targets(ctx.exclude(), lib)) do
+        for _, target in ipairs(Anchoring:Targets(ctx.exclude(), lib, ctx.includeOwn)) do
             values[#values + 1] = { text = target.label, value = target.id }
         end
         return values

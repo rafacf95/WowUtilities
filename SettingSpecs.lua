@@ -73,6 +73,27 @@ local SPECS = {
     ["resource.comboHeight"]   = { kind = "slider", label = L["Combo points height"], min = 4, max = 30, step = 1, format = "%d" },
     ["resource.comboSpacing"]  = { kind = "slider", label = L["Combo points spacing"], min = 0, max = 10, step = 1, format = "%d" },
     ["resource.comboGap"]      = { kind = "slider", label = L["Distance from the bar"], min = 0, max = 20, step = 1, format = "%d" },
+
+    -- Swing timer (visual das barras nativas)
+    ["swing.fontSize"]      = { kind = "slider", label = L["Text size"], min = 6, max = 20, step = 1, format = "%d" },
+    ["swing.borderSize"]    = { kind = "slider", label = L["Border thickness"], min = 0, max = 8, step = 1, format = "%d" },
+    ["swing.colorMode"]     = { kind = "dropdown", label = L["Color"], values = {
+        { id = "native", label = L["Game colors"] },
+        { id = "class",  label = L["Class color"] },
+        { id = "custom", label = L["Custom colors"] },
+    } },
+    ["swing.titleOffsetX"]  = { kind = "slider", label = L["Horizontal offset"], min = -50, max = 50, step = 1, format = "%d" },
+    ["swing.titleOffsetY"]  = { kind = "slider", label = L["Vertical offset"], min = -50, max = 50, step = 1, format = "%d" },
+    ["swing.titlePosition"] = { kind = "dropdown", label = L["Bar title"], values = {
+        { id = "left",   label = L["Left"] },
+        { id = "center", label = L["Center"] },
+        { id = "right",  label = L["Right"] },
+        { id = "hidden", label = L["Hidden"] },
+    } },
+    ["swing.fillDirection"] = { kind = "dropdown", label = L["Fill direction"], values = {
+        { id = "leftToRight", label = L["Left to right"] },
+        { id = "rightToLeft", label = L["Right to left"] },
+    } },
 }
 
 --- Descrição da opção (nil se o caminho não estiver registrado).

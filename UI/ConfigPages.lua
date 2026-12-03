@@ -251,6 +251,89 @@ Append(trinkets, {
     { slider = "trinkets.itemGap", label = L["Icon spacing"] },
 })
 
+-- As opções de visual só valem com o visual do WU ligado (a âncora vale sempre)
+local function SwingOff() return not Get("swing.enabled") end
+local function NotCustom() return SwingOff() or Get("swing.colorMode") ~= "custom" end
+local function TitleHidden() return SwingOff() or Get("swing.titlePosition") == "hidden" end
+
+-- Âncora de uma barra nativa por vez (a escolhida em "Barra"), no layout ativo
+local anchorKey = "mainHand"
+local function SwingAnchor() return ns.SwingAnchor:Get(anchorKey) end
+local function NoSwingAnchor() return SwingAnchor() == nil end
+local function AnchorField(field, fallback)
+    return function() local a = SwingAnchor() return a and a[field] or fallback end
+end
+local function SetAnchorField(field)
+    return function(value) ns.SwingAnchor:SetField(anchorKey, field, value) end
+end
+
+local swing = {
+    { header = L["Swing timer"] },
+    { checkbox = "swing.enabled", label = L["Restyle the game's swing timer"] },
+    { text = L["Changes only the look of the game's swing timer bars. Position, size, scale, opacity, visibility, title and time stay in Esc > Edit Mode > Swing Timer."],
+      font = "GameFontDisableSmall" },
+    { text = L["The swing timer is off in the game options (Options > Advanced Options > Swing Timer)."],
+      font = "GameFontDisableSmall", visible = function() return not ns.SwingNative:EnabledByGame() end },
+    { text = L["BetterCooldownManager is restyling the swing timer: WowUtilities leaves it alone. Turn off the swing timer there to use this one."],
+      font = "GameFontDisableSmall", visible = function() return ns.SwingNative:OtherSkinActive() end },
+    { header = L["Bar"] },
+    { dropdown = "swing.texture", label = L["Texture"], disabled = SwingOff,
+      items = function() return ns.StyleCatalog:Textures() end,
+      preview = function(item) return item.path, ns.SwingSkin:BarColor("mainHand") end },
+    { dropdown = "swing.border", label = L["Border"], items = Items(ns.StyleCatalog.borders), disabled = SwingOff },
+    { slider = "swing.borderSize", label = L["Border thickness"], disabled = SwingOff },
+    { color = "swing.borderColor", label = L["Border color"], disabled = SwingOff },
+    { dropdown = "swing.fillDirection", label = L["Fill direction"], items = SpecItems("swing.fillDirection"), disabled = SwingOff },
+    { checkbox = "swing.showSpark", label = L["Show the spark"], disabled = SwingOff },
+    { header = L["Colors"] },
+    { dropdown = "swing.colorMode", label = L["Color"], items = SpecItems("swing.colorMode"), disabled = SwingOff },
+    { color = "swing.colors.mainHand", label = L["Main hand"], indent = 1, disabled = NotCustom },
+    { color = "swing.colors.offHand", label = L["Off hand"], indent = 1, disabled = NotCustom },
+    { color = "swing.colors.ranged", label = L["Ranged"], indent = 1, disabled = NotCustom },
+    { checkbox = "swing.outOfRange", label = L["Different color when the target is out of range"], disabled = SwingOff },
+    { color = "swing.outOfRangeColor", label = L["Out of range color"], indent = 1,
+      disabled = function() return SwingOff() or not Get("swing.outOfRange") end },
+    { header = L["Text"] },
+    { slider = "swing.fontSize", label = L["Text size"], disabled = SwingOff },
+    { dropdown = "swing.titlePosition", label = L["Bar title"], items = SpecItems("swing.titlePosition"), disabled = SwingOff },
+    { slider = "swing.titleOffsetX", label = L["Horizontal offset"], indent = 1, disabled = TitleHidden },
+    { slider = "swing.titleOffsetY", label = L["Vertical offset"], indent = 1, disabled = TitleHidden },
+    { text = L["With \"Show Bar Title\" off in Edit Mode, the game hides the title anyway."], font = "GameFontDisableSmall" },
+    { checkbox = "swing.countUp", label = L["Count the time up (elapsed instead of remaining)"], disabled = SwingOff },
+    { header = L["Anchor"] },
+    { text = function()
+          return string.format(L["Anchors are saved per Edit Mode layout (current: %s). They are also in Esc > Edit Mode, by clicking a swing timer bar."],
+              ns.SwingAnchor:Layout())
+      end, font = "GameFontDisableSmall" },
+    { dropdown = "swingAnchor.bar", label = L["Bar"],
+      items = function()
+          local list = {}
+          for _, key in ipairs(ns.SwingNative.KEYS) do list[#list + 1] = { id = key, label = ns.SwingAnchor:Label(key) } end
+          return list
+      end,
+      get = function() return anchorKey end,
+      set = function(value) anchorKey = value; ns.ConfigWindow:Refresh() end },
+    { dropdown = "swingAnchor.target", label = L["Anchor to"],
+      items = function()
+          local list = { { id = "none", label = L["None"] } }
+          for _, target in ipairs(ns.SwingAnchor:Targets(anchorKey)) do list[#list + 1] = target end
+          return list
+      end,
+      get = AnchorField("target", "none"),
+      set = function(value) ns.SwingAnchor:SetTarget(anchorKey, value) end },
+    { dropdown = "swingAnchor.edge", label = L["Anchor side"], indent = 1, visible = function() return not NoSwingAnchor() end,
+      items = function() return ns.Anchoring.EDGES end,
+      get = AnchorField("edge", ns.Anchoring.DEFAULT_EDGE), set = SetAnchorField("edge") },
+    { toggle = L["Match width"], indent = 1,
+      visible = function() local a = SwingAnchor() return a ~= nil and ns.Anchoring:CanMatchWidth(a.edge) end,
+      get = function() local a = SwingAnchor() return a ~= nil and a.matchWidth == true end,
+      set = function(value) ns.SwingAnchor:SetField(anchorKey, "matchWidth", value and true or false) end },
+    { slider = "swingAnchor.x", label = L["Horizontal offset"], indent = 1, min = -400, max = 400, step = 1, format = "%d",
+      visible = function() return not NoSwingAnchor() end, get = AnchorField("x", 0), set = SetAnchorField("x") },
+    { slider = "swingAnchor.y", label = L["Vertical offset"], indent = 1, min = -400, max = 400, step = 1, format = "%d",
+      visible = function() return not NoSwingAnchor() end, get = AnchorField("y", 0), set = SetAnchorField("y") },
+}
+
 -- ----------------------------------------------------------------
 -- Grupos (ordem da lista à esquerda)
 -- ----------------------------------------------------------------
@@ -260,6 +343,7 @@ Pages.GROUPS = {
         { id = "tooltip",  title = L["Tooltip"],  sections = { "tooltip" },        rows = tooltip },
         { id = "items",    title = L["Items"],    sections = { "items" },          rows = items },
         { id = "resource", title = L["Resource bar"], sections = { "resource" },   rows = resource },
+        { id = "swing",    title = L["Swing timer"], sections = { "swing" },       rows = swing },
         { id = "wardrobe", title = L["Wardrobe"], sections = { "wardrobe" },       rows = wardrobe },
     } },
     { title = L["Tools"], pages = {

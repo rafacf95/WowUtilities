@@ -67,6 +67,9 @@ Trinkets\TrinketSwapper.lua
 Trinkets\TrinketSelector.lua
 Resource\PowerSource.lua
 Resource\ResourceBar.lua
+Swing\SwingNative.lua
+Swing\SwingSkin.lua
+Swing\SwingAnchor.lua
 
 UI\Widgets.lua
 UI\Skin.lua

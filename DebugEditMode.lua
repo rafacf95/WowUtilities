@@ -5,7 +5,9 @@
 --  Diagnóstico do Edit Mode: o que o jogo e a LibEditMode informam e,
 --  para cada frame registrado na biblioteca (barra de voo, seletor de
 --  trinkets), o estado do frame e da área de seleção que o jogador
---  arrasta. Rode DENTRO do Edit Mode, com o layout que você usa. Só
+--  arrasta. Também lista a API da LibEditMode instalada (ela aceita
+--  opções na caixa de um sistema da Blizzard?) e como o jogo registra o
+--  swing timer nativo no Edit Mode. Rode DENTRO do Edit Mode, com o layout que você usa. Só
 --  lê; não altera nada. Report monta as linhas (testável sem o jogo);
 --  o comando abre a janela de texto copiável.
 -- ============================================================
@@ -112,6 +114,79 @@ local function Frames(add, lib)
     add("Registered frames: " .. count)
 end
 
+local function Sorted(tbl, wanted)
+    local keys = {}
+    for k, v in pairs(tbl) do
+        if type(k) == "string" and wanted(k, v) then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    return keys
+end
+
+--- Funções da biblioteca: aceita opções/botões na caixa de um sistema da Blizzard?
+local function LibraryApi(add, lib)
+    add("")
+    add("== LibEditMode API ==")
+    if not lib then add("  (library not loaded)") return end
+    local functions = Sorted(lib, function(_, v) return type(v) == "function" end)
+    add(string.format("  functions (%d): %s", #functions, table.concat(functions, ", ")))
+    for _, name in ipairs({ "AddSystemSettings", "AddSystemSettingsButtons", "AddFrameSettings", "AddFrameSettingsButtons" }) do
+        add(string.format("  %s: %s", name, type(lib[name]) == "function" and "YES" or "no"))
+    end
+    local tables = Sorted(lib, function(_, v) return type(v) == "table" end)
+    add("  tables: " .. table.concat(tables, ", "))
+    for _, name in ipairs(tables) do
+        if name:lower():find("system") then
+            local count = 0
+            for _ in pairs(lib[name]) do count = count + 1 end
+            add(string.format("    %s: %d entries", name, count))
+        end
+    end
+end
+
+--- Como o jogo registra o swing timer no Edit Mode (sistema, índices, caixa de opções).
+local function SwingSystem(add)
+    add("")
+    add("== Native swing timer in Edit Mode ==")
+    local enum = rawget(_G, "Enum")
+    local systems = type(enum) == "table" and enum.EditModeSystem
+    if type(systems) == "table" then
+        for _, key in ipairs(Sorted(systems, function(k) return k:lower():find("swing") ~= nil end)) do
+            add(string.format("  Enum.EditModeSystem.%s = %s", key, Show(systems[key])))
+        end
+    else
+        add("  Enum.EditModeSystem: ABSENT")
+    end
+    if type(enum) == "table" then
+        for _, name in ipairs(Sorted(enum, function(k) return k:find("^EditModeSwing") ~= nil end)) do
+            local values = {}
+            for _, key in ipairs(Sorted(enum[name], function() return true end)) do
+                values[#values + 1] = key .. "=" .. Show(enum[name][key])
+            end
+            add(string.format("  Enum.%s: %s", name, table.concat(values, ", ")))
+        end
+    end
+    for _, name in ipairs({ "SwingTimerManagerFrame", "SwingTimerMainHandFrame", "SwingTimerOffHandFrame", "SwingTimerRangedFrame" }) do
+        local frame = rawget(_G, name)
+        if type(frame) == "table" then
+            local point, relTo, relPoint, x, y = Method(frame, "GetPoint", 1)
+            local relName = type(relTo) == "table" and Method(relTo, "GetName") or relTo
+            add(string.format("  %s: system %s | systemIndex %s | isManagedFrame %s | points %s | point %s -> %s %s (%s, %s)",
+                name, Show(frame.system), Show(frame.systemIndex), Show(frame.isManagedFrame),
+                Show(Method(frame, "GetNumPoints")), Show(point), Show(relName), Show(relPoint), Show(Round(x)), Show(Round(y))))
+            add(string.format("      Selection %s | settingDisplayInfo %s | IsInDefaultPosition %s | protected %s",
+                Show(type(frame.Selection) == "table"), Show(type(frame.settingDisplayInfo) == "table"),
+                Show(Method(frame, "IsInDefaultPosition")), Show(Method(frame, "IsProtected"))))
+        else
+            add("  " .. name .. ": MISSING")
+        end
+    end
+    local dialog = rawget(_G, "EditModeSystemSettingsDialog")
+    add(string.format("  EditModeSystemSettingsDialog: %s | attachedToSystem %s",
+        type(dialog) == "table" and "present" or "ABSENT",
+        Show(type(dialog) == "table" and type(dialog.attachedToSystem) == "table" and dialog.attachedToSystem.system)))
+end
+
 --- Monta o relatório como lista de linhas.
 function EditMode:Report()
     local lines = {}
@@ -121,6 +196,8 @@ function EditMode:Report()
     Environment(add, lib, minor)
     Layouts(add, lib)
     Frames(add, lib)
+    LibraryApi(add, lib)
+    SwingSystem(add)
     return lines
 end
 

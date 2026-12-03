@@ -270,6 +270,13 @@ end
 
 function Window:Frame() return frame end
 
+--- Abre a janela na página `id` (ex.: o botão do WU na caixa nativa do Edit Mode).
+function Window:Open(id)
+    if not frame then Build() end
+    frame:Show()
+    self:Select(id)
+end
+
 function Window:Toggle()
     if not frame then Build() end
     frame:SetShown(not frame:IsShown())

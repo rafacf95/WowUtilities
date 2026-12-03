@@ -12,6 +12,13 @@
 --  NÃO ouve COMBAT_LOG_EVENT_UNFILTERED: no Forever registrar esse evento
 --  é ação protegida (ADDON_ACTION_FORBIDDEN, confirmado no jogo); o
 --  relatório só diz se as funções do log existem.
+--  2ª rodada (o Forever tem swing timer nativo, Edit Mode "Swing Timer"):
+--  lista todas as funções dos mixins nativos, descreve os frames
+--  SwingTimer*Frame (tamanho, pontos, regiões, barra, textos, protegidos?)
+--  e, depois de "/wu debug swing clear", observa com ganchos só de leitura
+--  (HookScript OnEvent e hooksecurefunc nos métodos) quais eventos esses
+--  frames recebem e quais métodos rodam a cada golpe. Os ganchos só são
+--  instalados pelo clear (ninguém mais paga por eles).
 --  Só lê; não altera nada (o único efeito é ouvir os eventos).
 --  Report monta as linhas (testável sem o jogo); o comando abre a
 --  janela de texto copiável.
@@ -61,7 +68,14 @@ local UNIT_EVENTS = {
     UNIT_SPELLCAST_INTERRUPTED = true, UNIT_SPELLCAST_FAILED = true, UNIT_INVENTORY_CHANGED = true,
 }
 
+local NATIVE_FRAMES = { "SwingTimerManagerFrame", "SwingTimerMainHandFrame", "SwingTimerOffHandFrame", "SwingTimerRangedFrame" }
+local NATIVE_MIXINS = { "SwingTimerMixin", "SwingTimerManagerMixin", "EditModeSwingTimerSystemMixin" }
+local BAR_GETTERS = { "GetStatusBar", "GetBackground", "GetBorder", "GetStatusBarPip", "GetTimeLabel", "GetTypeLabel",
+                      "GetTypeLabelShadow" }
+local HOOK_QUIET = 0.25 -- s: chamadas seguidas do mesmo método/evento dentro disso só contam (sem linha nova)
+
 local seen = {}      -- [evento] = { valid, err, count, last }
+local native = { armed = false, events = {}, calls = {}, lastAt = {} } -- ganchos nos frames nativos
 local timeline = {}  -- { t, text }
 local lastSwing = {} -- [chave] = GetTime() do evento anterior (intervalo entre golpes)
 
@@ -140,6 +154,47 @@ do
     listener:SetScript("OnEvent", OnEvent)
 end
 
+--- Nome curto do frame nativo ("SwingTimerMainHandFrame" -> "MainHand").
+local function Short(name) return (name:gsub("^SwingTimer", ""):gsub("Frame$", "")) end
+
+--- Registra uma ocorrência (evento recebido ou método chamado) do frame nativo.
+local function Note(bucket, key, text)
+    local entry = bucket[key] or { count = 0 }
+    bucket[key] = entry
+    entry.count = entry.count + 1
+    entry.last = text
+    local now, last = Now(), native.lastAt[key]
+    native.lastAt[key] = now
+    if last and now - last < HOOK_QUIET then return end
+    Add(key .. (text ~= "" and (" (" .. text .. ")") or ""))
+end
+
+--- Liga os ganchos só de leitura nos frames do swing timer nativo (uma vez).
+function Swing:ArmNative()
+    if native.armed then return native.hooked or 0 end
+    native.armed, native.hooked = true, 0
+    for _, name in ipairs(NATIVE_FRAMES) do
+        local frame = rawget(_G, name)
+        if type(frame) == "table" and type(frame.HookScript) == "function" then
+            local short = Short(name)
+            if pcall(frame.HookScript, frame, "OnEvent", function(_, event, ...)
+                Note(native.events, "native " .. short .. " event " .. tostring(event), Args(...))
+            end) then native.hooked = native.hooked + 1 end
+            -- Métodos (vindos dos mixins) chamados no frame: mostra o que roda a cada golpe
+            local methods = {}
+            pcall(function() for k, v in pairs(frame) do if type(k) == "string" and type(v) == "function" then methods[#methods + 1] = k end end end)
+            for _, method in ipairs(methods) do
+                if not method:find("^Get") and not method:find("^Is") and not method:find("^Has") then
+                    pcall(hooksecurefunc, frame, method, function(_, ...)
+                        Note(native.calls, "native " .. short .. ":" .. method .. "()", Args(...))
+                    end)
+                end
+            end
+        end
+    end
+    return native.hooked
+end
+
 -- ----------------------------------------------------------------
 -- Seções
 -- ----------------------------------------------------------------
@@ -151,7 +206,7 @@ local function Environment(add)
     add(string.format("Class %s | level %s | in combat %s | target %s (can attack %s)",
         Show(class), Show((ns.SafeCall(UnitLevel, "player"))), Show((ns.SafeCall(UnitAffectingCombat, "player"))),
         Show((ns.SafeCall(UnitName, "target"))), Show((ns.SafeCall(UnitCanAttack, "player", "target")))))
-    add("Tip: /wu debug swing clear, attack a training dummy for ~20 s (melee; hunters also with Auto Shot), then /wu debug swing.")
+    add("Tip: /wu debug swing clear (also starts watching the native swing timer), attack a training dummy for ~20 s, then /wu debug swing.")
     add("COMBAT_LOG_EVENT_UNFILTERED is not listened to: registering it is blocked for addons in this client.")
 end
 
@@ -337,12 +392,176 @@ local function Timeline(add)
     end
 end
 
+local function Functions(t)
+    local fns = {}
+    pcall(function() for k, v in pairs(t) do if type(v) == "function" then fns[#fns + 1] = tostring(k) end end end)
+    table.sort(fns)
+    return fns
+end
+
+local function NativeMixins(add)
+    add("")
+    add("== Native swing timer: mixins (all functions) ==")
+    for _, name in ipairs(NATIVE_MIXINS) do
+        local mixin = rawget(_G, name)
+        if type(mixin) == "table" then
+            local fns = Functions(mixin)
+            add(string.format("  %s (%d): %s", name, #fns, table.concat(fns, ", ")))
+        else
+            add("  " .. name .. ": MISSING")
+        end
+    end
+    local api = rawget(_G, "C_SwingTimer")
+    add("  C_SwingTimer: " .. (type(api) == "table" and table.concat(Functions(api), ", ") or "MISSING"))
+end
+
+local function Point(region, i)
+    local point, rel, relPoint, x, y = ns.SafeCall(region.GetPoint, region, i)
+    if not point then return nil end
+    local relName = type(rel) == "table" and type(rel.GetName) == "function" and ns.SafeCall(rel.GetName, rel) or rel
+    return string.format("%s>%s.%s(%s,%s)", Show(point), Show(relName), Show(relPoint),
+        type(x) == "number" and string.format("%.1f", x) or Show(x), type(y) == "number" and string.format("%.1f", y) or Show(y))
+end
+
+local function Size(region)
+    local w, h = ns.SafeCall(region.GetSize, region)
+    if type(w) ~= "number" then return "?" end
+    return string.format("%.0fx%.0f", w, h or 0)
+end
+
+--- Chave (parentKey) de um filho/região dentro do frame.
+local function KeyOf(frame, child)
+    local found
+    pcall(function() for k, v in pairs(frame) do if v == child and type(k) == "string" then found = k break end end end)
+    return found
+end
+
+--- Textura/atlas/cor de uma região de textura.
+local function TextureInfo(tex)
+    local parts = {}
+    local atlas = type(tex.GetAtlas) == "function" and ns.SafeCall(tex.GetAtlas, tex)
+    if atlas then parts[#parts + 1] = "atlas " .. Show(atlas) end
+    local file = type(tex.GetTexture) == "function" and ns.SafeCall(tex.GetTexture, tex)
+    if file and not atlas then parts[#parts + 1] = "texture " .. Show(file) end
+    if type(tex.GetVertexColor) == "function" then
+        local r, g, b, a = ns.SafeCall(tex.GetVertexColor, tex)
+        if type(r) == "number" then parts[#parts + 1] = string.format("color %.2f,%.2f,%.2f,%.2f", r, g or 0, b or 0, a or 1) end
+    end
+    if type(tex.GetDrawLayer) == "function" then parts[#parts + 1] = "layer " .. Show((ns.SafeCall(tex.GetDrawLayer, tex))) end
+    return table.concat(parts, " | ")
+end
+
+local function DescribeRegion(frame, region)
+    local kind = ns.SafeCall(region.GetObjectType, region)
+    local label = string.format("%s %s [%s] %s shown %s", Show(kind), Show(KeyOf(frame, region) or ns.SafeCall(region.GetName, region)),
+        Size(region), Point(region, 1) or "", Show((ns.SafeCall(region.IsShown, region))))
+    if kind == "Texture" then
+        label = label .. " | " .. TextureInfo(region)
+    elseif kind == "FontString" then
+        local font, size, flags = ns.SafeCall(region.GetFont, region)
+        label = string.format("%s | text %q | font %s %s %s", label, tostring(ns.SafeCall(region.GetText, region)),
+            Show(font), Show(size), Show(flags))
+    end
+    return label
+end
+
+--- Todos os retornos de obj:method() (GetRegions/GetChildren passam de 8; SafeCall corta).
+local function All(obj, method)
+    if type(obj[method]) ~= "function" then return {} end
+    local r = { pcall(obj[method], obj) }
+    if not r[1] then return {} end
+    table.remove(r, 1)
+    return r
+end
+
+local function NativeFrames(add)
+    add("")
+    add("== Native swing timer: frames ==")
+    add("  hooks armed: " .. tostring(native.armed) .. (native.armed and (" (" .. tostring(native.hooked) .. " frames)") or
+        " (/wu debug swing clear arms them; then attack and run /wu debug swing)"))
+    for _, name in ipairs(NATIVE_FRAMES) do
+        local frame = rawget(_G, name)
+        if type(frame) ~= "table" then
+            add("  " .. name .. ": MISSING")
+        else
+            local parent = ns.SafeCall(frame.GetParent, frame)
+            add(string.format("  %s: %s %s | shown %s visible %s | protected %s forbidden %s | scale %s alpha %s | strata %s level %s | parent %s",
+                name, Show((ns.SafeCall(frame.GetObjectType, frame))), Size(frame),
+                Show((ns.SafeCall(frame.IsShown, frame))), Show((ns.SafeCall(frame.IsVisible, frame))),
+                Show((ns.SafeCall(frame.IsProtected, frame))), Show((ns.SafeCall(frame.IsForbidden, frame))),
+                Show((ns.SafeCall(frame.GetScale, frame))), Show((ns.SafeCall(frame.GetAlpha, frame))),
+                Show((ns.SafeCall(frame.GetFrameStrata, frame))), Show((ns.SafeCall(frame.GetFrameLevel, frame))),
+                Show(type(parent) == "table" and ns.SafeCall(parent.GetName, parent) or parent)))
+            for i = 1, 3 do
+                local point = Point(frame, i)
+                if point then add("    point " .. i .. ": " .. point) end
+            end
+            -- Campos simples (system, systemIndex, isManagedFrame...)
+            local fields = {}
+            pcall(function()
+                for k, v in pairs(frame) do
+                    if type(k) == "string" and (type(v) == "number" or type(v) == "boolean" or type(v) == "string") then
+                        fields[#fields + 1] = k .. "=" .. Show(v)
+                    end
+                end
+            end)
+            table.sort(fields)
+            if #fields > 0 then add("    fields: " .. table.concat(fields, ", ")) end
+            -- Partes da barra pelos próprios getters do mixin (só leitura)
+            for _, getter in ipairs(BAR_GETTERS) do
+                if type(frame[getter]) == "function" then
+                    local ok, part = pcall(frame[getter], frame)
+                    if ok and type(part) == "table" and type(part.GetObjectType) == "function" then
+                        local line = "    " .. getter .. "(): " .. DescribeRegion(frame, part)
+                        if ns.SafeCall(part.GetObjectType, part) == "StatusBar" then
+                            local tex = ns.SafeCall(part.GetStatusBarTexture, part)
+                            local r, g, b, a = ns.SafeCall(part.GetStatusBarColor, part)
+                            local min, max = ns.SafeCall(part.GetMinMaxValues, part)
+                            line = string.format("%s | bar %s | barColor %s,%s,%s,%s | min %s max %s value %s", line,
+                                type(tex) == "table" and TextureInfo(tex) or Show(tex), Show(r), Show(g), Show(b), Show(a),
+                                Show(min), Show(max), Show((ns.SafeCall(part.GetValue, part))))
+                        end
+                        add(line)
+                    else
+                        add("    " .. getter .. "(): " .. (ok and Show(part) or ("error " .. tostring(part):sub(1, 80))))
+                    end
+                end
+            end
+            -- Regiões e filhos diretos
+            local regions = All(frame, "GetRegions")
+            add(string.format("    regions (%d):", #regions))
+            for _, region in ipairs(regions) do add("      " .. DescribeRegion(frame, region)) end
+            local children = All(frame, "GetChildren")
+            add(string.format("    children (%d):", #children))
+            for _, child in ipairs(children) do
+                add("      " .. DescribeRegion(frame, child))
+                local inner = All(child, "GetRegions")
+                for _, region in ipairs(inner) do add("        " .. DescribeRegion(child, region)) end
+            end
+        end
+    end
+end
+
+local function NativeActivity(add)
+    add("")
+    add("== Native swing timer: activity since clear (count | last args) ==")
+    if not native.armed then add("  (hooks not armed: run /wu debug swing clear first)") return end
+    for _, bucket in ipairs({ native.events, native.calls }) do
+        local keys = {}
+        for k in pairs(bucket) do keys[#keys + 1] = k end
+        table.sort(keys)
+        for _, k in ipairs(keys) do add(string.format("  %-60s %d | %s", k, bucket[k].count, Show(bucket[k].last))) end
+    end
+    if next(native.events) == nil and next(native.calls) == nil then add("  (nothing yet)") end
+end
+
 --- Monta o relatório como lista de linhas.
 function Swing:Report()
     local lines = {}
     local function add(text) lines[#lines + 1] = text end
     add("WowUtilities swing timer debug (read-only; nothing is changed)")
-    for _, section in ipairs({ Environment, ApiPresence, Search, Speeds, Weapons, AutoAttack, Events, Timeline }) do
+    for _, section in ipairs({ Environment, ApiPresence, Search, Speeds, Weapons, AutoAttack, NativeMixins,
+                               NativeFrames, Events, NativeActivity, Timeline }) do
         local ok, err = pcall(section, add)
         if not ok then add("  (section error: " .. tostring(err) .. ")") end
     end
@@ -353,13 +572,16 @@ end
 function Swing:Clear()
     wipe(timeline)
     wipe(lastSwing)
+    wipe(native.events); wipe(native.calls); wipe(native.lastAt)
     for _, entry in pairs(seen) do entry.count = 0; entry.last = nil end
 end
 
 ns.Debug:Register("swing", function(arg)
     if type(arg) == "string" and arg:lower() == "clear" then
         Swing:Clear()
-        print("|cff66ccffWowUtilities|r swing debug cleared. Attack something, then type /wu debug swing.")
+        local hooked = Swing:ArmNative()
+        print("|cff66ccffWowUtilities|r swing debug cleared (watching " .. hooked
+            .. " native swing timer frames). Attack something for ~20 s, then type /wu debug swing.")
         return
     end
     local ok, lines = pcall(Swing.Report, Swing)

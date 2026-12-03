@@ -93,18 +93,27 @@ end
 -- Alvos
 -- ----------------------------------------------------------------
 
+-- Barras do WU que podem ser alvo de quem não é do WU (as barras nativas do swing timer)
+local OWN_LABELS = {
+    WowUtilitiesResourceBar = L["Resource bar"], WowUtilitiesFlightBar = L["Flight bar"],
+    WowUtilitiesTrinkets = L["Trinkets"],
+}
+
 --- Elementos do Edit Mode (da Blizzard e de outros addons que usam a LibEditMode)
---- que podem ser alvo. `exclude`: conjunto de frames nossos (frame -> true).
+--- que podem ser alvo. `exclude`: conjunto de frames (frame -> true) fora da lista.
+--- `includeOwn`: inclui as barras do WU (para quem não é do WU, como o swing timer).
 --- Devolve { { id = nome do frame, label } } em ordem alfabética.
-function Anchoring:Targets(exclude, lib)
+function Anchoring:Targets(exclude, lib, includeOwn)
     local found, list = {}, {}
     local function Consider(frame)
         if type(frame) ~= "table" or type(frame.GetName) ~= "function" then return end
         local ok, name = pcall(frame.GetName, frame)
         if not ok or type(name) ~= "string" or found[name] or DENY[name] then return end
-        if name:find("^WowUtilities") or (exclude and exclude[frame]) then return end
+        local own = name:find("^WowUtilities") ~= nil
+        if (own and not (includeOwn and OWN_LABELS[name])) or (exclude and exclude[frame]) then return end
         found[name] = true
-        list[#list + 1] = { id = name, label = LABELS[name] or name }
+        local label = own and (OWN_LABELS[name] .. " (WowUtilities)") or LABELS[name] or name
+        list[#list + 1] = { id = name, label = label }
     end
 
     local manager = rawget(_G, "EditModeManagerFrame")

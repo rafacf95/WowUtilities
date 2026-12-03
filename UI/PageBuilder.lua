@@ -11,11 +11,14 @@
 --    { checkbox = caminho, label = texto }
 --    { slider = caminho, label, min, max, step, format }  (limites do SettingSpecs se omitidos)
 --    { dropdown = caminho, label, items = lista|fn, preview = fn }
+--      slider e dropdown aceitam get = fn, set = fn no lugar da configuração
+--      (valor fora dela, ex.: âncora por layout); aí `caminho` é só a chave.
 --    { color = caminho, label, disabled = fn }
 --    { toggle = texto, get = fn, set = fn }               (caixa fora da configuração)
 --    { buttons = { { text, width, onClick }, ... } }
 --    { text = texto|fn, font = nome da fonte }
---  `when` decide na montagem; `visible` a cada Refresh.
+--  `when` decide na montagem; `visible` a cada Refresh. `disabled = fn` em
+--  qualquer linha com controle acinzenta e bloqueia o controle.
 -- ============================================================
 
 local _, ns = ...
@@ -66,6 +69,7 @@ function Builder.Build(content, rows, ctx)
 
     local function Add(entry, spec)
         entry.visible = spec.visible
+        entry.disabled = spec.disabled
         page.entries[#page.entries + 1] = entry
         return entry
     end
@@ -104,12 +108,14 @@ function Builder.Build(content, rows, ctx)
             elseif spec.slider then
                 local s = ns.SettingSpecs:Get(spec.slider) or {}
                 local get, set = Bind(spec.slider)
+                if spec.get then get, set = spec.get, spec.set end
                 local slider = Skin.Slider(content, spec.min or s.min, spec.max or s.max, spec.step or s.step,
                     spec.format or s.format, get, set, 220)
                 ControlRow(spec, slider, spec.slider)
 
             elseif spec.dropdown then
                 local get, set = Bind(spec.dropdown)
+                if spec.get then get, set = spec.get, spec.set end
                 ControlRow(spec, Skin.Dropdown(content, spec.items, get, set, 200, { preview = spec.preview }), spec.dropdown)
 
             elseif spec.color then
@@ -169,7 +175,7 @@ function Builder.Build(content, rows, ctx)
             local control = entry.control
             if control then
                 if control.Refresh then control:Refresh() end
-                local locked = entry.path and ctx.locked(entry.path) or false
+                local locked = (entry.path and ctx.locked(entry.path)) or (entry.disabled and entry.disabled()) or false
                 if control.SetLocked then control:SetLocked(locked) end
                 entry.label:SetAlpha(locked and 0.5 or 1)
             end

@@ -105,9 +105,32 @@ local DEFAULTS = {
         comboColor      = { r = 1.0, g = 0.96, b = 0.41 },
         comboEmptyColor = { r = 0.15, g = 0.15, b = 0.15 },
     },
+    swing = {
+        enabled         = false,        -- desligado: o swing timer fica com o visual do jogo
+        texture         = "blizzard",
+        border          = "thin",
+        borderSize      = 1,
+        borderColor     = { r = 0, g = 0, b = 0 },
+        colorMode       = "native",     -- native (cores do jogo) | class | custom
+        colors          = {
+            mainHand = { r = 1.0, g = 0.82, b = 0.0 },
+            offHand  = { r = 0.6, g = 0.8, b = 1.0 },
+            ranged   = { r = 0.4, g = 1.0, b = 0.4 },
+        },
+        outOfRange      = true,         -- cor própria quando o alvo está fora de alcance
+        outOfRangeColor = { r = 0.8, g = 0.1, b = 0.1 },
+        fontSize        = 10,
+        titlePosition   = "left",       -- left | center | right | hidden ("Main Hand" etc.)
+        titleOffsetX    = 0,
+        titleOffsetY    = 0,
+        showSpark       = true,
+        fillDirection   = "leftToRight", -- leftToRight | rightToLeft
+        countUp         = false,        -- tempo crescente (já percorrido) em vez de restante
+    },
     positions = {}, -- [nomeDoLayout] = { point, relPoint, x, y }
     trinketPositions = {}, -- idem, para o seletor de trinkets
     resourcePositions = {}, -- idem, para a barra de recurso
+    swingAnchors = {}, -- [nomeDoLayout] = { mainHand = âncora, ... } (barras nativas do swing timer)
 }
 
 local BAR_DEFAULT_POSITION = { point = "BOTTOM", relPoint = "BOTTOM", x = 0, y = 220 }

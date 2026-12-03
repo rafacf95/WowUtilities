@@ -442,6 +442,8 @@ function StatusBar:SetStatusBarTexture(path) S(self).barTexture = path end
 function StatusBar:GetStatusBarTexture() return S(self).barTexture end
 function StatusBar:SetStatusBarColor(r, g, b) S(self).barColor = { r, g, b } end
 function StatusBar:GetStatusBarColor() return unpack(S(self).barColor or { 1, 1, 1 }) end
+function StatusBar:SetReverseFill(v) S(self).reverse = v and true or false end
+function StatusBar:GetReverseFill() return S(self).reverse == true end
 
 local Slider = Class("Slider", "Frame")
 function Slider:SetMinMaxValues(a, b) S(self).min, S(self).max = a, b end
@@ -947,6 +949,15 @@ if VARIANT.editmode then
         self.frameSelections[frame] = CreateFrame("Frame", nil, frame)
     end
     function lib:AddFrameSettings(frame, list) self.settings[frame] = list end
+    lib.systemSettings, lib.systemButtons = {}, {}
+    function lib:AddSystemSettings(system, list, index)
+        self.systemSettings[system] = self.systemSettings[system] or {}
+        self.systemSettings[system][index or 0] = list
+    end
+    function lib:AddSystemSettingsButtons(system, list, index)
+        self.systemButtons[system] = self.systemButtons[system] or {}
+        self.systemButtons[system][index or 0] = list
+    end
     function lib:RefreshFrameSettings() self.refreshes = self.refreshes + 1 end
     function lib:RegisterCallback(event, fn)
         self.callbacks[event] = self.callbacks[event] or {}
@@ -2240,6 +2251,423 @@ test("debug: /wu debug swing le velocidade, eventos e a linha do tempo dos golpe
     ns.DebugSwing:Clear()
     has(table.concat(ns.DebugSwing:Report(), "\n"), "(empty)", "clear zera a linha do tempo")
     set("UnitAttackSpeed", nil)
+end)
+
+test("debug: /wu debug swing descreve o swing timer nativo e observa os golpes depois do clear", function()
+    -- Swing timer nativo falso: mixin, frame com a barra e um método chamado a cada golpe
+    set("SwingTimerMixin", { StartSwing = function() end, ClearSwingTimer = function() end, GetStatusBar = function() end })
+    local bar = CreateFrame("Frame", "SwingTimerMainHandFrame", UIParent)
+    set("SwingTimerMainHandFrame", bar)
+    bar:SetSize(200, 14)
+    bar:SetPoint("CENTER", UIParent, "CENTER", 0, -120)
+    bar.system, bar.isManagedFrame = 23, true
+    local status = CreateFrame("StatusBar", nil, bar)
+    status:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    bar.StatusBar = status
+    local label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetText("Main Hand")
+    bar.TypeLabel = label
+    function bar:GetStatusBar() return self.StatusBar end
+    function bar:GetTypeLabel() return self.TypeLabel end
+    function bar:StartSwing() end
+    bar:SetScript("OnEvent", function() end)
+
+    local text = table.concat(ns.DebugSwing:Report(), "\n")
+    has(text, "SwingTimerMixin (3): ClearSwingTimer, GetStatusBar, StartSwing", "funcoes do mixin")
+    has(text, "SwingTimerMainHandFrame: Frame 200x14", "frame nativo")
+    has(text, "point 1: CENTER>UIParent.CENTER(0.0,-120.0)", "posicao")
+    has(text, "isManagedFrame=true", "campos simples")
+    has(text, "GetStatusBar(): StatusBar StatusBar", "barra pelo getter")
+    has(text, "UI-StatusBar", "textura da barra")
+    has(text, 'text "Main Hand"', "rotulo")
+    has(text, "SwingTimerOffHandFrame: MISSING", "frame ausente")
+    has(text, "hooks not armed", "sem ganchos antes do clear")
+
+    -- clear liga os ganchos: eventos e métodos do frame nativo entram na linha do tempo
+    SlashCmdList.WOWUTILITIES("debug swing clear")
+    bar:StartSwing(3.3)
+    H.script(bar, "OnEvent", "PLAYER_SWING_FAKE", "player")
+    bar:StartSwing(3.3) -- logo em seguida: só conta
+    text = table.concat(ns.DebugSwing:Report(), "\n")
+    has(text, "native MainHand:StartSwing()", "metodo observado")
+    has(text, "native MainHand event PLAYER_SWING_FAKE", "evento observado")
+    check(text:find("native MainHand:StartSwing%(%)%s+2 | 3%.3"), "contagem do metodo (seguidas contam sem linha nova)")
+    check(not text:find("native MainHand:GetStatusBar", 1, true), "getters nao sao observados")
+    check(not text:find("section error", 1, true), "secoes sem erro")
+end)
+
+-- ----- Swing timer: visual do WU sobre as barras nativas -----
+
+local SWING_ATLAS = "ui-swingtimerbar-filling-mainhand"
+local SWING_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
+
+--- Barra nativa falsa, com as peças do Blizzard_SwingTimer e um jogo que repinta a cada golpe.
+local function FakeSwing(name, atlas)
+    local f = CreateFrame("Frame", name, UIParent)
+    set(name, f)
+    f:SetSize(213, 15)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
+    f.barTexture = atlas
+    f.Background, f.Border = f:CreateTexture(), f:CreateTexture()
+    local bar = CreateFrame("StatusBar", nil, f)
+    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -4)
+    bar:SetSize(203, 7)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValue(0)
+    local fill = bar:CreateTexture()
+    fill:SetAtlas(atlas)
+    function bar:SetStatusBarTexture(path) fill:SetTexture(path) end
+    function bar:GetStatusBarTexture() return fill end
+    function bar:SetStatusBarColor(r, g, b) fill:SetVertexColor(r, g, b) end
+    function bar:GetStatusBarColor() return fill:GetVertexColor() end
+    bar.Pip, bar.TypeLabelShadow = bar:CreateTexture(), bar:CreateTexture()
+    bar.TypeLabel, bar.TimeLabel = bar:CreateFontString(), bar:CreateFontString()
+    bar.TypeLabel:SetPoint("LEFT", f, "LEFT", 10, 0)
+    bar.TimeLabel:SetPoint("RIGHT", f, "RIGHT", -10, 0)
+    f.StatusBar = bar
+    function f:GetStatusBar() return self.StatusBar end
+    -- O jogo: a cada golpe e troca de alcance, volta a textura, a cor e o fundo dele
+    function f:ApplyRangePresentation()
+        fill:SetAtlas(self.barTexture)
+        bar:SetStatusBarColor(1, 1, 1)
+        self.Background:SetAlpha(1)
+    end
+    -- Edit Mode do jogo: posição do layout e arrasto
+    function f:ApplySystemAnchor()
+        self:ClearAllPoints()
+        self:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
+    end
+    function f:OnDragStart() end
+    function f:OnDragStop() end
+    function f:ResetSwingTimer(duration)
+        self.swingDuration = duration
+        bar:SetValue(0)
+        bar.TimeLabel:SetFormattedText("%.1f", duration)
+        self:ApplyRangePresentation()
+    end
+    return f, bar, fill
+end
+
+local function SwingSetup()
+    ns.Config:ResetSection("swing")
+    set("SWING_TIMER_COLOR_MAIN_HAND", { GetRGB = function() return 0.9, 0.7, 0.1 end })
+    local f, bar, fill = FakeSwing("SwingTimerMainHandFrame", SWING_ATLAS)
+    H.fire("ADDON_LOADED", "Blizzard_SwingTimer")
+    return f, bar, fill
+end
+
+local function Near(a, b) return math.abs(a - b) < 0.001 end
+
+test("swing: desligado por padrao; ligado pinta a barra nativa e o golpe seguinte nao desfaz", function()
+    local f, bar, fill = SwingSetup()
+    eq(ns.Config:Get("swing.enabled"), false, "desligado por padrao")
+    eq(fill:GetTexture(), SWING_ATLAS, "visual nativo intacto")
+    check(not ns.SwingSkin:IsApplied("mainHand"), "nada aplicado")
+
+    ns.Config:Set("swing.enabled", true)
+    check(ns.SwingSkin:IsApplied("mainHand"), "aplicado")
+    eq(fill:GetTexture(), SWING_TEXTURE, "textura do WU")
+    eq(f.Background:GetAlpha(), 0, "fundo nativo apagado")
+    eq(f.Border:GetAlpha(), 0, "moldura nativa apagada")
+    eq(bar.TypeLabelShadow:GetAlpha(), 0, "sombra do titulo apagada")
+    eq(bar:GetNumPoints(), 2, "barra preenche o frame")
+    local p, rel, _, x, y = bar:GetPoint(1)
+    eq(p, "TOPLEFT", "canto"); check(rel == f, "relativo ao frame nativo"); eq(x, 1, "recuo da borda"); eq(y, -1, "recuo da borda")
+    local r, g = bar:GetStatusBarColor()
+    check(Near(r, 0.9) and Near(g, 0.7), "cor do jogo")
+    local _, size, flags = bar.TimeLabel:GetFont()
+    eq(size, 10, "tamanho da fonte"); eq(flags, "OUTLINE", "contorno")
+
+    f:ResetSwingTimer(2.6) -- o jogo repinta
+    eq(fill:GetTexture(), SWING_TEXTURE, "textura mantida depois do golpe")
+    eq(f.Background:GetAlpha(), 0, "fundo continua apagado")
+    r, g = bar:GetStatusBarColor()
+    check(Near(r, 0.9) and Near(g, 0.7), "cor mantida depois do golpe")
+    ns.Config:ResetSection("swing")
+end)
+
+test("swing: cores da classe, escolhidas e fora de alcance", function()
+    local f, bar = SwingSetup()
+    ns.Config:Set("swing.enabled", true)
+    ns.Config:Set("swing.colorMode", "class")
+    local c = ns.ClassColors:Get(select(2, UnitClass("player")))
+    check(Near((bar:GetStatusBarColor()), c.r), "cor da classe")
+    ns.Config:Set("swing.colorMode", "custom")
+    ns.Config:Set("swing.colors.mainHand", { r = 0.1, g = 0.2, b = 0.3 })
+    check(Near((select(3, bar:GetStatusBarColor())), 0.3), "cor escolhida")
+    f.isOutOfRange = true
+    f:ApplyRangePresentation() -- o jogo avisa a troca de alcance
+    local r, g = bar:GetStatusBarColor()
+    check(Near(r, 0.8) and Near(g, 0.1), "cor fora de alcance")
+    ns.Config:Set("swing.outOfRange", false)
+    check(Near((select(3, bar:GetStatusBarColor())), 0.3), "sem a opcao, fica a cor escolhida")
+    ns.Config:ResetSection("swing")
+end)
+
+test("swing: sentido do preenchimento, faisca e tempo crescente", function()
+    local f, bar = SwingSetup()
+    ns.Config:Set("swing.enabled", true)
+    eq(bar:GetReverseFill(), false, "esquerda para a direita")
+    eq(bar.Pip:GetAlpha(), 1, "faisca visivel")
+    ns.Config:Set("swing.fillDirection", "rightToLeft")
+    eq(bar:GetReverseFill(), true, "direita para a esquerda")
+    eq(bar.Pip:GetAlpha(), 0, "faisca some no sentido invertido")
+    ns.Config:Set("swing.fillDirection", "leftToRight")
+    ns.Config:Set("swing.showSpark", false)
+    eq(bar.Pip:GetAlpha(), 0, "faisca desligada")
+
+    f:ResetSwingTimer(3)
+    bar:SetValue(0.2)
+    bar.TimeLabel:SetText("2.4") -- o jogo escreve o restante
+    eq(bar.TimeLabel:GetText(), "2.4", "sem a opcao, o tempo do jogo")
+    ns.Config:Set("swing.countUp", true)
+    bar.TimeLabel:SetText("2.4")
+    eq(bar.TimeLabel:GetText(), "0.6", "tempo ja passado (3 x 0.2)")
+    ns.Config:ResetSection("swing")
+end)
+
+test("swing: titulo da barra a esquerda, no centro, a direita ou oculto", function()
+    local f, bar = SwingSetup()
+    local title, time = bar.TypeLabel, bar.TimeLabel
+    ns.Config:Set("swing.enabled", true)
+    local p, rel, _, x = title:GetPoint(1)
+    eq(p, "LEFT", "esquerda por padrao"); check(rel == f, "relativo ao frame"); eq(x, 10, "recuo do jogo")
+    ns.Config:Set("swing.titleOffsetX", 5)
+    ns.Config:Set("swing.titleOffsetY", -3)
+    local _, _, _, x2, y2 = title:GetPoint(1)
+    eq(x2, 15, "deslocamento x"); eq(y2, -3, "deslocamento y")
+
+    ns.Config:Set("swing.titlePosition", "center")
+    eq((title:GetPoint(1)), "CENTER", "centro")
+    eq(select(4, title:GetPoint(1)), 5, "centro com deslocamento")
+    eq((time:GetPoint(1)), "RIGHT", "tempo continua a direita")
+
+    ns.Config:Set("swing.titlePosition", "right")
+    eq((title:GetPoint(1)), "RIGHT", "direita")
+    eq((time:GetPoint(1)), "LEFT", "tempo vai para a esquerda")
+    title:SetPoint("LEFT", f, "LEFT", 10, 0) -- o jogo reposiciona
+    eq(title:GetNumPoints(), 1, "um ponto so")
+    eq((title:GetPoint(1)), "RIGHT", "WU devolve a posicao escolhida")
+
+    ns.Config:Set("swing.titlePosition", "hidden")
+    eq(title:GetAlpha(), 0, "oculto")
+    eq((time:GetPoint(1)), "RIGHT", "tempo de volta a direita")
+    title:SetAlpha(1) -- o jogo mostra de novo
+    eq(title:GetAlpha(), 0, "continua oculto")
+
+    ns.Config:Set("swing.titlePosition", "right")
+    ns.Config:Set("swing.enabled", false)
+    eq(title:GetAlpha(), 1, "visivel de novo ao desligar")
+    local tp, _, _, tx, ty = title:GetPoint(1)
+    eq(tp, "LEFT", "posicao original"); eq(tx, 10, "x original"); eq(ty, 0, "y original")
+    eq((time:GetPoint(1)), "RIGHT", "tempo na posicao original")
+    ns.Config:ResetSection("swing")
+end)
+
+test("swing: desligar devolve o visual nativo na hora", function()
+    local f, bar, fill = SwingSetup()
+    ns.Config:Set("swing.enabled", true)
+    ns.Config:Set("swing.fillDirection", "rightToLeft")
+    ns.Config:Set("swing.enabled", false)
+    check(not ns.SwingSkin:IsApplied("mainHand"), "nao aplicado")
+    eq(fill:GetTexture(), SWING_ATLAS, "atlas do jogo de volta")
+    eq(f.Background:GetAlpha(), 1, "fundo nativo de volta")
+    eq(bar.TypeLabelShadow:GetAlpha(), 1, "sombra de volta")
+    eq(bar:GetNumPoints(), 1, "um ponto, como no jogo")
+    local p, _, _, x, y = bar:GetPoint(1)
+    eq(p, "TOPLEFT", "canto"); eq(x, 5, "x original"); eq(y, -4, "y original")
+    eq(bar:GetReverseFill(), false, "sentido original")
+    eq(bar.Pip:GetAlpha(), 1, "faisca de volta")
+    local _, size, flags = bar.TimeLabel:GetFont()
+    eq(size, 12, "fonte original"); eq(flags, "", "sem contorno")
+    f:ResetSwingTimer(2) -- golpe seguinte: o WU nao interfere mais
+    eq(fill:GetTexture(), SWING_ATLAS, "golpe nao repintado pelo WU")
+end)
+
+test("swing: BetterCooldownManager com o swing timer ligado tem a preferencia", function()
+    local f, bar, fill = SwingSetup()
+    set("C_AddOns", { IsAddOnLoaded = function(name) return name == "BetterCooldownManager" end })
+    set("BCDMDB", nil)
+    ns.Config:Set("swing.enabled", true)
+    check(ns.SwingNative:OtherSkinActive(), "BCM sem perfil salvo: ligado por padrao")
+    check(not ns.SwingSkin:IsApplied("mainHand"), "WU nao pinta")
+    eq(fill:GetTexture(), SWING_ATLAS, "visual do outro addon/jogo intacto")
+    set("BCDMDB", { profiles = { Default = { SwingTimer = { Enabled = false } } } })
+    ns.SwingSkin:Refresh()
+    check(not ns.SwingNative:OtherSkinActive(), "swing timer do BCM desligado")
+    check(ns.SwingSkin:IsApplied("mainHand"), "WU pinta")
+    ns.Config:ResetSection("swing")
+end)
+
+test("swing: aviso do swing timer desligado nas opcoes do jogo", function()
+    set("C_CVar", { GetCVarBool = function(name) return name ~= "showSwingTimer" end })
+    check(not ns.SwingNative:EnabledByGame(), "desligado")
+    set("C_CVar", { GetCVar = function(name) return name == "showSwingTimer" and "1" or nil end })
+    check(ns.SwingNative:EnabledByGame(), "ligado")
+end)
+
+test("debug: /wu debug editmode lista a API da LibEditMode e o sistema do swing timer", function()
+    set("Enum", setmetatable({ EditModeSystem = { ActionBar = 0, SwingTimer = 29 },
+        EditModeSwingTimerSetting = { Width = 0, ShowBarTitle = 4 } }, { __index = rawget(_G, "Enum") }))
+    local f = CreateFrame("Frame", "SwingTimerMainHandFrame", UIParent)
+    set("SwingTimerMainHandFrame", f)
+    f.system, f.systemIndex, f.isManagedFrame = 29, 1, true
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
+    local text = table.concat(ns.DebugEditMode:Report(), "\n")
+    has(text, "== LibEditMode API ==", "secao da API")
+    has(text, "Enum.EditModeSystem.SwingTimer = 29", "sistema do swing timer")
+    has(text, "Enum.EditModeSwingTimerSetting: ShowBarTitle=4, Width=0", "opcoes nativas")
+    has(text, "SwingTimerMainHandFrame: system 29 | systemIndex 1 | isManagedFrame true", "frame nativo")
+    has(text, "SwingTimerOffHandFrame: MISSING", "frame ausente")
+    if H.lem then
+        has(text, "AddSystemSettings: YES", "funcao presente na biblioteca de teste")
+        has(text, "GetActiveLayoutName", "funcoes listadas")
+    else
+        has(text, "(library not loaded)", "sem biblioteca")
+    end
+end)
+
+-- ----- Swing timer: âncora das barras nativas -----
+
+local function SwingAnchorSetup()
+    local f = SwingSetup()
+    ns.db.swingAnchors = {}
+    local target = CreateFrame("Frame", "WUTestAnchorTarget", UIParent)
+    set("WUTestAnchorTarget", target)
+    target:SetSize(300, 40)
+    target:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    return f, target
+end
+
+test("swing: ancora a barra nativa, refaz depois do jogo e devolve a posicao do Edit Mode", function()
+    local f, target = SwingAnchorSetup()
+    local A = ns.SwingAnchor
+    A:SetTarget("mainHand", "WUTestAnchorTarget")
+    check(A:IsAnchored("mainHand"), "ancorada")
+    local p, rel, relPoint, x, y = f:GetPoint(1)
+    eq(p, "TOP", "ponto"); check(rel == target, "no alvo"); eq(relPoint, "BOTTOM", "embaixo"); eq(x, 0, "x"); eq(y, -2, "respiro")
+    eq(ns.db.swingAnchors[A:Layout()].mainHand.target, "WUTestAnchorTarget", "guardada no layout ativo")
+
+    f:ApplySystemAnchor() -- o jogo reposiciona (layout, saída do Edit Mode)
+    check(select(2, f:GetPoint(1)) == target, "ancora refeita depois do jogo")
+
+    A:SetField("mainHand", "y", -10)
+    eq(select(5, f:GetPoint(1)), -10, "deslocamento vertical")
+    A:SetField("mainHand", "matchWidth", true)
+    eq(f:GetNumPoints(), 2, "acompanha a largura do alvo")
+    eq(f:GetWidth(), 300, "largura do alvo")
+
+    A:SetTarget("mainHand", "none")
+    check(not A:IsAnchored("mainHand"), "sem ancora")
+    local np, nrel, _, _, ny = f:GetPoint(1)
+    eq(np, "CENTER", "posicao do Edit Mode"); check(nrel == UIParent, "na tela"); eq(ny, -150, "y do layout")
+    eq(ns.db.swingAnchors[A:Layout()], nil, "layout sem ancoras some do banco")
+end)
+
+test("swing: soltar a barra ancorada no Edit Mode muda so o deslocamento", function()
+    local f, target = SwingAnchorSetup()
+    local A = ns.SwingAnchor
+    A:SetTarget("mainHand", "WUTestAnchorTarget")
+    f:OnDragStart()
+    -- O jogador arrasta: o topo da barra fica 30 px à direita e 50 px abaixo da base do alvo
+    f:ClearAllPoints()
+    f:SetPoint("TOP", UIParent, "BOTTOMLEFT", 960 + 30, 520 - 50)
+    f:ApplySystemAnchor() -- o jogo grava a posição durante o arrasto: o WU espera
+    f:ClearAllPoints()
+    f:SetPoint("TOP", UIParent, "BOTTOMLEFT", 960 + 30, 520 - 50)
+    f:OnDragStop()
+    local anchorData = A:Get("mainHand")
+    eq(anchorData.x, 30, "novo x"); eq(anchorData.y, -50, "novo y")
+    local _, rel, _, x, y = f:GetPoint(1)
+    check(rel == target, "continua no alvo"); eq(x, 30, "x aplicado"); eq(y, -50, "y aplicado")
+    A:SetTarget("mainHand", "none")
+end)
+
+test("swing: com o BetterCooldownManager ativo a ancora do WU nao e aplicada", function()
+    local f = SwingAnchorSetup()
+    set("C_AddOns", { IsAddOnLoaded = function(name) return name == "BetterCooldownManager" end })
+    set("BCDMDB", nil)
+    ns.SwingAnchor:SetTarget("mainHand", "WUTestAnchorTarget")
+    check(not ns.SwingAnchor:IsAnchored("mainHand"), "nao ancorada")
+    eq((f:GetPoint(1)), "CENTER", "posicao do jogo")
+    ns.db.swingAnchors = {}
+end)
+
+test("swing: alvos incluem as barras do WU, nunca a propria barra", function()
+    local f = SwingAnchorSetup()
+    local manager = rawget(_G, "EditModeManagerFrame")
+    set("EditModeManagerFrame", { registeredSystemFrames = { f, rawget(_G, "WUTestAnchorTarget") } })
+    local ids = {}
+    for _, t in ipairs(ns.SwingAnchor:Targets("mainHand")) do ids[t.id] = t.label end
+    check(ids.WUTestAnchorTarget, "alvo da Blizzard")
+    check(not ids.SwingTimerMainHandFrame, "a propria barra fica fora")
+    if H.lem then
+        check(ids.WowUtilitiesResourceBar and ids.WowUtilitiesResourceBar:find("WowUtilities", 1, true), "barra de recurso do WU")
+    end
+end)
+
+if H.lem then
+    test("swing: opcoes de ancora na caixa nativa do Swing Timer, por barra e por layout", function()
+        local f, target = SwingAnchorSetup()
+        local lists = H.lem.systemSettings[29]
+        check(lists and lists[1] and lists[2] and lists[3], "uma lista por barra")
+        local anchorTo
+        for _, setting in ipairs(lists[1]) do
+            if setting.kind == H.lem.SettingType.Dropdown and setting.default == "none" then anchorTo = setting end
+        end
+        check(anchorTo, "opcao Ancorar em")
+        anchorTo.set("Modern", "WUTestAnchorTarget")
+        check(ns.SwingAnchor:IsAnchored("mainHand"), "ancorada pela caixa")
+        eq(anchorTo.get("Modern"), "WUTestAnchorTarget", "valor lido pela caixa")
+        check(H.lem.systemButtons[29][1][1].text, "botao das opcoes do WU")
+
+        H.lem:Fire("create", "Copia", nil, "Modern")
+        eq(ns.db.swingAnchors.Copia.mainHand.target, "WUTestAnchorTarget", "layout copiado leva a ancora")
+        H.lem.layout = "Outro"
+        H.lem:Fire("layout", "Outro")
+        check(not ns.SwingAnchor:IsAnchored("mainHand"), "outro layout sem ancora")
+        eq((f:GetPoint(1)), "CENTER", "posicao do jogo no outro layout")
+        H.lem.layout = "Modern"
+        H.lem:Fire("layout", "Modern")
+        check(select(2, f:GetPoint(1)) == target, "volta a ancora no layout dela")
+        H.lem:Fire("delete", "Copia")
+        eq(ns.db.swingAnchors.Copia, nil, "layout apagado")
+        ns.db.swingAnchors = {}
+    end)
+end
+
+test("swing: pagina /wu abre e mostra as opcoes de ancora da barra escolhida", function()
+    SwingAnchorSetup()
+    ns.ConfigWindow:Open("swing")
+    eq(ns.ConfigWindow:Current(), "swing", "pagina aberta")
+    check(ns.ConfigWindow:Control("swingAnchor.target"), "Ancorar em")
+    local edge = ns.ConfigWindow:Control("swingAnchor.edge")
+    check(edge and not edge:GetParent():IsShown(), "lado escondido sem ancora")
+    ns.SwingAnchor:SetTarget("mainHand", "WUTestAnchorTarget")
+    check(edge:GetParent():IsShown(), "lado aparece com ancora")
+    ns.SwingAnchor:SetTarget("mainHand", "none")
+    ns.ConfigWindow:Frame():Hide()
+end)
+
+test("swing: com o visual desligado as opcoes de visual ficam travadas; a ancora nao", function()
+    SwingSetup()
+    ns.ConfigWindow:Open("swing")
+    local W = ns.ConfigWindow
+    for _, path in ipairs({ "swing.texture", "swing.borderSize", "swing.showSpark", "swing.colorMode", "swing.fontSize",
+                            "swing.titlePosition", "swing.titleOffsetX", "swing.countUp", "swing.colors.mainHand" }) do
+        check(W:Control(path):GetAlpha() < 1, "travada com o visual desligado: " .. path)
+    end
+    eq(W:Control("swing.enabled"):GetAlpha(), 1, "a caixa de ligar continua livre")
+    eq(W:Control("swingAnchor.target"):GetAlpha(), 1, "ancora continua livre")
+    ns.Config:Set("swing.enabled", true)
+    for _, path in ipairs({ "swing.texture", "swing.borderSize", "swing.showSpark", "swing.colorMode", "swing.titleOffsetX" }) do
+        eq(W:Control(path):GetAlpha(), 1, "liberada com o visual ligado: " .. path)
+    end
+    check(W:Control("swing.colors.mainHand"):GetAlpha() < 1, "cor escolhida so no modo custom")
+    ns.Config:Set("swing.titlePosition", "hidden")
+    check(W:Control("swing.titleOffsetX"):GetAlpha() < 1, "deslocamento travado com o titulo oculto")
+    ns.Config:ResetSection("swing")
+    W:Frame():Hide()
 end)
 
 test("addon: nenhum frame ouve COMBAT_LOG_EVENT_UNFILTERED (acao protegida no Forever)", function()

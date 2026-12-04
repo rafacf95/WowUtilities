@@ -1950,6 +1950,86 @@ test("trinkets: disposicao horizontal e item que saiu da bolsa", function()
     ns.Config:ResetSection("trinkets")
 end)
 
+--- Cursor do jogo simulado: pegar um slot e soltar em outro troca os itens.
+local function FakeCursor()
+    local cursor
+    set("CursorHasItem", function() return cursor ~= nil end)
+    set("PickupInventoryItem", function(slot)
+        if cursor == nil then
+            cursor = H.inv[slot]
+            H.inv[slot] = nil
+        else
+            cursor, H.inv[slot] = H.inv[slot], cursor
+        end
+    end)
+    set("ClearCursor", function() cursor = nil end)
+end
+
+test("trinkets: o trinket do outro slot aparece primeiro, com a marca de equipado", function()
+    local saved13, saved14 = H.inv[13], H.inv[14]
+    H.inv[13], H.inv[14] = { id = 1006 }, { id = 1004 }
+    ns.TrinketSelector:Refresh()
+    ns.TrinketSelector:Open(13)
+    local buttons = ns.TrinketSelector:ItemButtons()
+    eq(buttons[1].entry.itemID, 1004, "equipado no 14 em primeiro")
+    check(buttons[1].entry.equipped and buttons[1].equippedMark:IsShown(), "marca de equipado")
+    local bags = ns.TrinketScanner:Trinkets()
+    eq(buttons[2].entry.itemID, bags[1].itemID, "depois as bolsas, do maior nivel")
+    eq(buttons[2].entry.bag, bags[1].bag, "item da bolsa")
+    check(not buttons[2].equippedMark:IsShown(), "item da bolsa sem marca")
+    for _, b in ipairs(buttons) do
+        if b:IsShown() then check(b.entry.itemID ~= 1006 or not b.entry.equipped, "o proprio slot nao aparece") end
+    end
+    ns.TrinketSelector:Close()
+
+    H.inv[14] = nil
+    ns.TrinketSelector:Open(13)
+    check(not ns.TrinketSelector:ItemButtons()[1].entry.equipped, "outro slot vazio: so as bolsas")
+    ns.TrinketSelector:Close()
+    H.inv[13], H.inv[14] = saved13, saved14
+end)
+
+test("trinkets: clicar no equipado troca os dois slots de lugar", function()
+    local saved13, saved14 = H.inv[13], H.inv[14]
+    H.inv[13], H.inv[14] = { id = 1006 }, { id = 1004 }
+    FakeCursor()
+    ns.TrinketSelector:Open(14)
+    local mark = #H.printed
+    ns.TrinketSelector:ItemButtons()[1]:Click()
+    eq(H.inv[14].id, 1006, "o do 13 foi para o 14")
+    eq(H.inv[13].id, 1004, "o do 14 foi para o 13")
+    check(not CursorHasItem(), "cursor vazio")
+    H.advance(1.5)
+    eq(#H.printed, mark, "troca confirmada, sem aviso")
+
+    -- O item saiu do outro slot antes do clique
+    local stale = ns.TrinketScanner:OtherEquipped(14)
+    H.inv[13] = { id = 1005 }
+    local ok, reason = ns.TrinketSwapper:Equip(stale, 14)
+    check(not ok, "recusado"); eq(reason, "unequipped", "nao esta mais la")
+    has(H.printed[#H.printed], L["That trinket is no longer equipped there."], "aviso")
+
+    -- Em combate, nada
+    H.inv[13] = { id = 1004 }
+    H.combat = true
+    ok, reason = ns.TrinketSwapper:Equip(ns.TrinketScanner:OtherEquipped(14), 14)
+    eq(reason, "combat", "combate bloqueia")
+    eq(H.inv[14].id, 1006, "nada mudou")
+    H.combat = false
+    H.inv[13], H.inv[14] = saved13, saved14
+end)
+
+test("trinkets: cursor ocupado impede a troca entre slots", function()
+    local saved13, saved14 = H.inv[13], H.inv[14]
+    H.inv[13], H.inv[14] = { id = 1006 }, { id = 1004 }
+    set("CursorHasItem", function() return true end)
+    set("ClearCursor", function() end)
+    local ok, reason = ns.TrinketSwapper:Equip(ns.TrinketScanner:OtherEquipped(13), 13)
+    check(not ok, "recusado"); eq(reason, "cursor", "cursor ocupado")
+    eq(H.inv[13].id, 1006, "nada mudou")
+    H.inv[13], H.inv[14] = saved13, saved14
+end)
+
 -- ----- Janela /wu -----
 local Window = ns.ConfigWindow
 local PAGE_TITLES = { tooltip = "Tooltip", items = "Items", wardrobe = "Wardrobe",

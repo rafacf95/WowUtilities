@@ -107,6 +107,17 @@ function Scanner:Equipped(slot)
     return entry
 end
 
+--- O trinket do OUTRO slot, para a grade do slot `slot` (trocar os dois de lugar).
+--- Mesmos campos de Equipped, mais equipped = true e fromSlot; nil se o outro slot está vazio.
+function Scanner:OtherEquipped(slot)
+    local other = (slot == 13 and 14) or (slot == 14 and 13) or nil
+    local entry = other and self:Equipped(other)
+    if not entry then return nil end
+    entry.equipped, entry.fromSlot, entry.slot = true, other, nil
+    entry.name = entry.link:match("%[(.-)%]") or tostring(entry.itemID)
+    return entry
+end
+
 --- itemID que está no slot agora (para conferir uma troca).
 function Scanner:EquippedID(slot)
     local id = Call(Fn(nil, "GetInventoryItemID"), "player", slot)

@@ -99,6 +99,7 @@ ns.RegisterLocale("ptBR", {
     ["Loss of control"] = "Perda de controle",
     ["No trinkets in your bags."] = "Nenhum berloque nas suas bolsas.",
     ["Cannot swap trinkets in combat."] = "Não é possível trocar berloques em combate.",
+    ["That trinket is no longer equipped there."] = "Esse trinket não está mais equipado naquele slot.",
     ["That item is no longer in that bag slot."] = "Esse item não está mais nesse espaço da bolsa.",
     ["Your cursor is holding an item; put it down and try again."] = "Seu cursor está segurando um item; solte-o e tente de novo.",
     ["The swap could not be completed; check your bags."] = "Não foi possível concluir a troca; confira suas bolsas.",

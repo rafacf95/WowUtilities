@@ -1,8 +1,9 @@
 -- ============================================================
 --  TrinketSelector.lua
 --  Seletor de trinkets sempre visível: dois botões (slots 13 e 14) com o
---  trinket equipado; clicar num deles abre uma grade com os trinkets das
---  bolsas, e clicar num item o equipa naquele slot.
+--  trinket equipado; clicar num deles abre uma grade com o trinket do
+--  outro slot (primeiro, com a marca de equipado: clicar troca os dois de
+--  lugar) e os trinkets das bolsas; clicar num item o equipa naquele slot.
 --  Só desenha e reage; ler as bolsas é do TrinketScanner e trocar é do
 --  TrinketSwapper. A posição é do Positioner (Edit Mode ou arrastar).
 -- ============================================================
@@ -20,6 +21,7 @@ local MAX_ITEMS = 40
 local FLYOUT_OFFSET = 8
 local LEAVE_DELAY = 0.8 -- segundos com o mouse fora antes de fechar a grade
 local EMPTY_ICON = "Interface\\PaperDoll\\UI-PaperDoll-Slot-Trinket"
+local EQUIPPED_MARK = "Interface\\Buttons\\UI-CheckBox-Check" -- selo de "equipado" no canto do ícone
 local DEFAULT_POSITION = { point = "BOTTOM", relPoint = "BOTTOM", x = -260, y = 140 }
 
 -- Limites das opções numéricas (os mesmos dos controles da janela /wu)
@@ -132,7 +134,9 @@ local function SetEntry(button, entry)
         button.icon:SetTexture(entry.icon)
         button.border:SetColorTexture(QualityColor(entry.quality))
         button.ilvl:SetText((entry.ilvl and ShowItemLevel()) and tostring(entry.ilvl) or "")
+        if button.equippedMark then button.equippedMark:SetShown(entry.equipped == true) end
     else
+        if button.equippedMark then button.equippedMark:Hide() end
         button.icon:SetTexture(EMPTY_ICON)
         button.border:SetColorTexture(0.3, 0.3, 0.3)
         button.ilvl:SetText("")
@@ -188,6 +192,11 @@ local function ItemButton(index)
     local button = itemButtons[index]
     if button then return button end
     button = NewIconButton(flyout, Number("itemSize"))
+    button.equippedMark = button:CreateTexture(nil, "OVERLAY")
+    button.equippedMark:SetTexture(EQUIPPED_MARK)
+    button.equippedMark:SetSize(16, 16)
+    button.equippedMark:SetPoint("TOPLEFT", button, "TOPLEFT", -3, 3)
+    button.equippedMark:Hide()
     button:SetScript("OnClick", function(self)
         local slot = openSlot
         CloseFlyout()
@@ -200,6 +209,8 @@ end
 local function RefreshFlyout()
     if not (flyout and openSlot) then return end
     local list = ns.TrinketScanner:Trinkets()
+    local other = ns.TrinketScanner:OtherEquipped(openSlot)
+    if other then table.insert(list, 1, other) end -- sempre na primeira posição
     local count = math.min(#list, MAX_ITEMS)
     local COLUMNS = Number("columns")
     local size, gap = Number("itemSize"), Number("itemGap")
